@@ -331,6 +331,72 @@ pub fn apply_op(scene: &mut Scene, op: &Json) -> Result<String, String> {
                 Err(format!("no keyframe at t={t}"))
             }
         }
+        "setKeyframeEasing" => {
+            let id = jid(op)?;
+            let t = jf32(op, "t").ok_or_else(|| "missing keyframe time t".to_string())?;
+            let raw = jstr(op, "easing").ok_or_else(|| "missing easing".to_string())?;
+            let easing = Easing::parse(&raw)?;
+            let target = op.get("target").ok_or_else(|| "missing target".to_string())?;
+            let kind = target.get("kind").and_then(|v| v.as_str()).unwrap_or("transform");
+            let param = target.get("param").and_then(|v| v.as_str()).ok_or_else(|| "missing target.param".to_string())?;
+            let el = scene.element_mut(id).ok_or_else(|| format!("no element with id {id}"))?;
+            let track = match kind {
+                "transform" => transform_track(&mut el.transform, param)?.0,
+                "effect" => {
+                    let fx_id = target.get("effect").and_then(|v| v.as_str()).ok_or_else(|| "missing target.effect".to_string())?;
+                    let fx = el.effects.iter_mut().find(|f| f.id == fx_id).ok_or_else(|| format!("element {id} has no effect {fx_id}"))?;
+                    &mut fx
+                        .properties
+                        .iter_mut()
+                        .find(|p| p.name == param)
+                        .ok_or_else(|| format!("effect {fx_id} has no param {param}"))?
+                        .track
+                }
+                "shape" => match &mut el.kind {
+                    ElementKind::Shape(sh) => &mut sh
+                        .params
+                        .iter_mut()
+                        .find(|p| p.name == param)
+                        .ok_or_else(|| format!("shape has no param {param}"))?
+                        .track,
+                    _ => return Err(format!("element {id} is not a shape")),
+                },
+                other => return Err(format!("unknown keyframe target kind '{other}'")),
+            };
+            let kf = track
+                .keyframes
+                .iter_mut()
+                .find(|k| (k.t - t).abs() < 1e-6)
+                .ok_or_else(|| format!("no keyframe at t={t}"))?;
+            kf.easing = easing;
+            Ok("ok".into())
+        }
+        "setClippingMask" => {
+            let id = jid(op)?;
+            let on = match op.get("enabled") {
+                Some(Json::Bool(b)) => *b,
+                Some(Json::String(s)) => s == "true",
+                Some(Json::Number(n)) => n.as_f64().unwrap_or(0.0) != 0.0,
+                _ => return Err("missing enabled (bool)".to_string()),
+            };
+            let el = scene.element_mut(id).ok_or_else(|| format!("no element with id {id}"))?;
+            el.clipping_mask = on;
+            Ok("ok".into())
+        }
+        "setSpeed" => {
+            let id = jid(op)?;
+            let speed = jf32(op, "speed").ok_or_else(|| "missing speed".to_string())?;
+            if !speed.is_finite() || speed < 0.0 {
+                return Err(format!("speed {speed} must be a finite number >= 0"));
+            }
+            let el = scene.element_mut(id).ok_or_else(|| format!("no element with id {id}"))?;
+            if (speed - 1.0).abs() < 1e-6 && op.get("keepKeyframes").map(|v| v != &Json::Bool(true)).unwrap_or(true) {
+                el.speed_map = None;
+            } else {
+                el.speed_map = Some(Track::fixed(Value::Float(speed)));
+            }
+            Ok("ok".into())
+        }
         "effectAdd" => {
             let id = jid(op)?;
             let fx_id = jstr(op, "effect").ok_or_else(|| "missing effect id".to_string())?;
@@ -524,6 +590,44 @@ mod tests {
         apply_op(&mut s, &json!({"op":"delete","id":b})).unwrap();
         assert_eq!(s.elements.len(), 1);
         assert!(apply_op(&mut s, &json!({"op":"delete","id":b})).is_err());
+    }
+
+    #[test]
+    fn easing_clipping_mask_and_speed_ops() {
+        let mut s = scene();
+        let id = apply_op(&mut s, &json!({"op":"addShape","template":".rect"})).unwrap().parse::<i64>().unwrap();
+        // Graph editor: change the easing of an existing keyframe (the curve into the next one).
+        apply_op(&mut s, &json!({"op":"keyframe","id":id,"target":{"kind":"transform","param":"location"},"t":0.0,"value":"0,0,0","easing":"linear"})).unwrap();
+        apply_op(&mut s, &json!({"op":"keyframe","id":id,"target":{"kind":"transform","param":"location"},"t":1.0,"value":"100,0,0","easing":"linear"})).unwrap();
+        let linear_mid = s.element(id).unwrap().transform.location.evaluate(0.5).as_vec3()[0];
+        assert!((linear_mid - 50.0).abs() < 0.5, "{linear_mid}");
+        apply_op(&mut s, &json!({"op":"setKeyframeEasing","id":id,"target":{"kind":"transform","param":"location"},"t":0.0,"easing":"cubicBezier 0.25 0.1 0.25 1.0"})).unwrap();
+        let eased_mid = s.element(id).unwrap().transform.location.evaluate(0.5).as_vec3()[0];
+        assert!((eased_mid - 80.24).abs() < 0.5, "bezier(0.25,0.1,0.25,1) @0.5 = 0.8024 -> {eased_mid}");
+        assert!(apply_op(&mut s, &json!({"op":"setKeyframeEasing","id":id,"target":{"kind":"transform","param":"location"},"t":0.3,"easing":"linear"})).is_err(), "no keyframe at 0.3");
+        assert!(apply_op(&mut s, &json!({"op":"setKeyframeEasing","id":id,"target":{"kind":"transform","param":"location"},"t":0.0,"easing":"nope"})).is_err());
+
+        // Clipping mask toggle survives XML round-trip.
+        apply_op(&mut s, &json!({"op":"setClippingMask","id":id,"enabled":true})).unwrap();
+        assert!(s.element(id).unwrap().clipping_mask);
+        let xml = crate::xml::write_scene(&s);
+        assert!(xml.contains("clippingMask=\"true\""), "{xml}");
+        assert!(crate::xml::parse_scene(&xml).unwrap().element(id).unwrap().clipping_mask);
+        apply_op(&mut s, &json!({"op":"setClippingMask","id":id,"enabled":false})).unwrap();
+        assert!(!s.element(id).unwrap().clipping_mask);
+        assert!(apply_op(&mut s, &json!({"op":"setClippingMask","id":id})).is_err());
+
+        // Speed: constant speed written as attribute, speed 1 clears it.
+        apply_op(&mut s, &json!({"op":"setSpeed","id":id,"speed":2.0})).unwrap();
+        let xml = crate::xml::write_scene(&s);
+        assert!(xml.contains("speed=\"2.0\""), "{xml}");
+        let parsed = crate::xml::parse_scene(&xml).unwrap();
+        assert_eq!(parsed.element(id).unwrap().speed_map.as_ref().unwrap().value, Value::Float(2.0));
+        assert!((parsed.element(id).unwrap().local_time(1000.0) - 0.25).abs() < 1e-4, "constant speed keeps normalised time (1000 of 4000 ms)");
+        apply_op(&mut s, &json!({"op":"setSpeed","id":id,"speed":1.0})).unwrap();
+        assert!(s.element(id).unwrap().speed_map.is_none());
+        assert!(apply_op(&mut s, &json!({"op":"setSpeed","id":id,"speed":-1.0})).is_err());
+        s.validate().unwrap();
     }
 
     #[test]

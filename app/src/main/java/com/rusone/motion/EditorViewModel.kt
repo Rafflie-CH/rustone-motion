@@ -3,6 +3,8 @@ package com.rusone.motion
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.rusone.motion.engine.KeyframeInfo
+import com.rusone.motion.engine.Mp4Exporter
 import com.rusone.motion.engine.ProjectStore
 import com.rusone.motion.engine.RustEngine
 import com.rusone.motion.engine.SceneSummary
@@ -122,6 +124,36 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: RuntimeException) {
             _state.value = s.copy(error = "gif export failed: ${e.message}")
             null
+        }
+    }
+
+    /** Encode the whole timeline to an H.264 MP4 on a background thread (MediaCodec + MediaMuxer). */
+    fun exportMp4(dir: File, fps: Float) {
+        val s = _state.value
+        val summary = s.summary ?: return
+        if (s.busy) return
+        val xml = s.xml
+        viewModelScope.launch {
+            _state.value = _state.value.copy(busy = true, message = "Exporting MP4…", error = null)
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    val w = summary.exportWidth
+                    val h = summary.exportHeight
+                    val safeFps = if (fps > 0f) fps else 30f
+                    val count = kotlin.math.ceil(summary.totalTime / 1000.0 * safeFps).toInt().coerceAtLeast(1)
+                    val bitrate = (w.toDouble() * h * safeFps * 0.15).toInt().coerceIn(1_000_000, 40_000_000)
+                    if (!dir.exists()) dir.mkdirs()
+                    val name = (summary.title.ifBlank { "export" } + ".mp4").replace(Regex("[^A-Za-z0-9_.-]"), "_")
+                    val out = File(dir, name)
+                    Mp4Exporter.encode(out, w, h, safeFps, count, bitrate, { i ->
+                        RustEngine.renderFrame(xml, i * 1000f / safeFps, w, h)
+                    })
+                    out
+                }
+                _state.value = _state.value.copy(busy = false, message = "Exported ${file.name} (${file.length()} bytes, $fps fps)", error = null)
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(busy = false, error = "mp4 export failed: ${e.message}")
+            }
         }
     }
 
@@ -301,6 +333,39 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: RuntimeException) {
             _state.value = s.copy(error = e.message ?: "no keyframe at playhead")
         }
+    }
+
+    /** Keyframes of one track of the selected layer (graph editor data). */
+    fun trackKeyframes(param: String, kind: String = "transform", effectId: String? = null): List<KeyframeInfo> {
+        val s = _state.value
+        val id = s.selectedId ?: return emptyList()
+        if (s.xml.isBlank()) return emptyList()
+        return try {
+            RustEngine.track(s.xml, id, kind, param, effectId)
+        } catch (e: RuntimeException) {
+            emptyList()
+        }
+    }
+
+    /** Graph editor: replace the easing curve of the keyframe at time [t]. */
+    fun setKeyframeEasing(t: Float, param: String, easing: String, kind: String = "transform", effectId: String? = null) {
+        val id = _state.value.selectedId ?: return
+        val target = JSONObject().put("kind", kind).put("param", param)
+        if (effectId != null) target.put("effect", effectId)
+        mutate(
+            JSONObject().put("op", "setKeyframeEasing").put("id", id).put("target", target)
+                .put("t", t.toDouble()).put("easing", easing)
+        )
+    }
+
+    fun setClippingMask(enabled: Boolean) {
+        val id = _state.value.selectedId ?: return
+        mutate(JSONObject().put("op", "setClippingMask").put("id", id).put("enabled", enabled))
+    }
+
+    fun setSpeed(speed: Float) {
+        val id = _state.value.selectedId ?: return
+        mutate(JSONObject().put("op", "setSpeed").put("id", id).put("speed", speed.toDouble()))
     }
 
     fun addEffect(effectId: String) {

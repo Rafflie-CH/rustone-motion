@@ -6,7 +6,7 @@
 //! `IllegalStateException`.
 
 use jni::objects::{JClass, JString};
-use jni::sys::{jbyteArray, jfloat, jint, jstring};
+use jni::sys::{jbyteArray, jfloat, jint, jlong, jstring};
 use jni::JNIEnv;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -286,6 +286,32 @@ pub extern "system" fn Java_com_rusone_motion_engine_RustEngine_nativeNewProject
             scene.fps = format!("{}", fps as f64);
             scene.modified_time = rusone_core::now_millis();
             Ok(rusone_core::xml::write_scene(&scene))
+        })();
+        string_result(env, res)
+    })
+}
+
+/// Keyframes of one track for the graph editor: JSON array of `{t, value, easing}`.
+/// `kind` is `transform`, `effect` (with non-empty `effect` id) or `shape`.
+#[no_mangle]
+pub extern "system" fn Java_com_rusone_motion_engine_RustEngine_nativeTrackJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    xml: JString<'local>,
+    id: jlong,
+    kind: JString<'local>,
+    param: JString<'local>,
+    effect: JString<'local>,
+) -> jstring {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let res = (|| {
+            let text = read_string(env, &xml)?;
+            let scene = parse(&text)?;
+            let kind = read_string(env, &kind)?;
+            let param = read_string(env, &param)?;
+            let eff = read_string(env, &effect)?;
+            let effect = if eff.trim().is_empty() { None } else { Some(eff.as_str()) };
+            rusone_core::eval::track_json(&scene, id, &kind, &param, effect)
         })();
         string_result(env, res)
     })

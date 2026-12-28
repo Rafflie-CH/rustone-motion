@@ -11,7 +11,9 @@
 //! zoomblur.
 //! Approximate (formula derived from the parameter set, exact reference formula
 //! UNVERIFIED): softglow, colortemperature, colortune, colorbalance, colortint,
-//! colorize, palettemap, mirror, tile, findedges.
+//! colorize, palettemap, mirror, tile, findedges, satvib, channelmaphsv, dissolve,
+//! wipe, wipe2, flicker, flicker2, blink, blink2, transform, colorhot, colorhot2, flip,
+//! noise. Exact per the parameter names: channelmap, dblur, boxblur3, feather.
 //! `lift` is handled by the renderer because it reads the composite below the layer.
 
 use crate::Layer;
@@ -844,6 +846,250 @@ pub fn apply(
             }
             Outcome::Approximate
         }
+        "satvib" => {
+            // APPROXIMATE: saturation is a plain HSV saturation offset; vibrance boosts
+            // low-saturation colours more (same guess as coloradj).
+            let saturation = pf(params, "saturation", 0.0);
+            let vib = pf(params, "vib", 1.0).max(1.0);
+            for p in layer.px.iter_mut() {
+                if p[3] <= 1e-5 {
+                    continue;
+                }
+                let (h, s, v) = rgb_to_hsv(p[0], p[1], p[2]);
+                let boost = 1.0 + (vib - 1.0) * (1.0 - s);
+                let s2 = (s * (1.0 + saturation) * boost).clamp(0.0, 1.0);
+                let (r, g, b) = hsv_to_rgb(h, s2, v);
+                p[0] = r.clamp(0.0, 1.0);
+                p[1] = g.clamp(0.0, 1.0);
+                p[2] = b.clamp(0.0, 1.0);
+            }
+            Outcome::Approximate
+        }
+        "channelmap" => {
+            // selector values 0..3 pick the input channel: 0 red, 1 green, 2 blue, 3 alpha.
+            let idx = |name: &str, default: f32| pf(params, name, default).round().clamp(0.0, 3.0) as usize;
+            let (ir, ig, ib, ia) = (idx("red", 0.0), idx("green", 1.0), idx("blue", 2.0), idx("alpha", 3.0));
+            for p in layer.px.iter_mut() {
+                let src = *p;
+                p[0] = src[ir];
+                p[1] = src[ig];
+                p[2] = src[ib];
+                p[3] = src[ia];
+            }
+            Outcome::Applied
+        }
+        "channelmaphsv" => {
+            // APPROXIMATE: output channels are picked from input H,S,V,A and rebuilt as RGB.
+            let idx = |name: &str, default: f32| pf(params, name, default).round().clamp(0.0, 3.0) as usize;
+            let (ih, is_, iv, ia) = (idx("hue", 0.0), idx("sat", 1.0), idx("val", 2.0), idx("alpha", 3.0));
+            for p in layer.px.iter_mut() {
+                let (h, s, v) = rgb_to_hsv(p[0], p[1], p[2]);
+                let src = [h, s, v, p[3]];
+                let (r, g, b) = hsv_to_rgb(src[ih], src[is_].clamp(0.0, 1.0), src[iv].clamp(0.0, 1.0));
+                p[0] = r.clamp(0.0, 1.0);
+                p[1] = g.clamp(0.0, 1.0);
+                p[2] = b.clamp(0.0, 1.0);
+                p[3] = src[ia];
+            }
+            Outcome::Approximate
+        }
+        "dissolve" => {
+            // APPROXIMATE: amount = fraction of pixels kept, chosen by a per-pixel hash.
+            let amount = pf(params, "amount", 0.75).clamp(0.0, 1.0);
+            let seed = pf(params, "seed", 0.0);
+            for y in 0..layer.h as i32 {
+                for x in 0..layer.w as i32 {
+                    let p = &mut layer.px[(y as u32 * layer.w + x as u32) as usize];
+                    if p[3] <= 1e-5 {
+                        continue;
+                    }
+                    if amount < 1.0 && hash_noise(x, y, seed, 0.0) >= amount {
+                        p[3] = 0.0;
+                    }
+                }
+            }
+            Outcome::Approximate
+        }
+        "wipe" | "wipe2" => {
+            // APPROXIMATE: start/end are percent (wipe) or 0..1 fractions (wipe2) of the
+            // projection along `angle`; feather is a percent edge width.
+            let unit = if short == "wipe" { 0.01 } else { 1.0 };
+            let start = pf(params, "start", 0.0) * unit;
+            let end = pf(params, "end", if short == "wipe" { 100.0 } else { 1.0 }) * unit;
+            let angle = pf(params, "angle", 0.0).to_radians();
+            let feather = (pf(params, "feather", 0.0) * unit).max(1e-4);
+            let (s, c) = angle.sin_cos();
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let half = (0.5 * (w * c.abs() + h * s.abs())).max(1e-3);
+            for y in 0..layer.h {
+                for x in 0..layer.w {
+                    let p = &mut layer.px[(y * layer.w + x) as usize];
+                    if p[3] <= 1e-5 {
+                        continue;
+                    }
+                    let proj = ((x as f32 + 0.5 - w * 0.5) * c + (y as f32 + 0.5 - h * 0.5) * s) / (2.0 * half) + 0.5;
+                    let a_in = smoothstep(start - feather, start + feather, proj);
+                    let a_out = 1.0 - smoothstep(end - feather, end + feather, proj);
+                    p[3] *= a_in * a_out;
+                }
+            }
+            Outcome::Approximate
+        }
+        "dblur" => {
+            // Directional blur along `angle` (decidegrees); length = strength * 10% of width.
+            let strength = pf(params, "strength", 0.15).abs();
+            let angle = pf(params, "angle", 0.0).to_radians();
+            let len = strength * 0.1 * layer.w as f32;
+            if len < 0.5 {
+                return Outcome::Applied;
+            }
+            let (s, c) = angle.sin_cos();
+            let src = layer.clone();
+            let n: usize = (len.round() as usize).clamp(2, 64);
+            let mut out = vec![[0.0f32; 4]; layer.px.len()];
+            for y in 0..layer.h {
+                for x in 0..layer.w {
+                    let mut pm = [0.0f32; 4];
+                    for i in 0..n {
+                        let k = (i as f32 / (n - 1) as f32 - 0.5) * len;
+                        let p = sample(&src, x as f32 + 0.5 + c * k, y as f32 + 0.5 + s * k);
+                        pm[0] += p[0] * p[3];
+                        pm[1] += p[1] * p[3];
+                        pm[2] += p[2] * p[3];
+                        pm[3] += p[3];
+                    }
+                    out[(y * layer.w + x) as usize] = if pm[3] > 1e-6 {
+                        [pm[0] / pm[3], pm[1] / pm[3], pm[2] / pm[3], pm[3] / n as f32]
+                    } else {
+                        [0.0, 0.0, 0.0, 0.0]
+                    };
+                }
+            }
+            layer.px = out;
+            Outcome::Applied
+        }
+        "boxblur3" => {
+            let radius = (pf(params, "strength", 0.15) * 100.0 * scale).round().clamp(0.0, 300.0) as i32;
+            box_blur(layer, radius);
+            box_blur(layer, radius);
+            Outcome::Applied
+        }
+        "feather" => {
+            let radius = (pf(params, "strength", 0.15) * 100.0 * scale).round().clamp(0.0, 300.0) as i32;
+            let iter = pf(params, "iter", 3.0).round().clamp(1.0, 5.0) as i32;
+            for _ in 0..iter {
+                box_blur(layer, radius);
+            }
+            Outcome::Applied
+        }
+        "flicker" | "flicker2" => {
+            // APPROXIMATE: per-frame random brightness modulation.
+            let freq = pf(params, "freq", 7.0).max(0.0);
+            let mag = pf(params, "mag", 0.75).clamp(0.0, 1.0);
+            let seed = pf(params, "seed", 0.0);
+            let frame = (time_ms / 1000.0 * freq).floor();
+            let n = hash_noise(frame as i32, 7, seed, 0.0);
+            let gain = (1.0 - mag * n).clamp(0.0, 1.0);
+            for p in layer.px.iter_mut() {
+                for c in 0..3 {
+                    p[c] = (p[c] * gain).clamp(0.0, 1.0);
+                }
+            }
+            Outcome::Approximate
+        }
+        "blink" | "blink2" => {
+            // APPROXIMATE: square wave on/off at `freq` Hz on the element's local time.
+            let freq = pf(params, "freq", 2.0).max(0.0);
+            let elapsed = local_t * dur_ms / 1000.0;
+            let phase = elapsed * freq;
+            if phase - phase.floor() >= 0.5 {
+                for p in layer.px.iter_mut() {
+                    p[3] = 0.0;
+                }
+            }
+            Outcome::Approximate
+        }
+        "transform" => {
+            // APPROXIMATE: 2D scale/rotate/translate of the layer around its centre.
+            let s_scale = pf(params, "scale", 1.0).abs().max(0.01);
+            let angle = pf(params, "angle", 0.0).to_radians();
+            let off = param(params, "offset").map(|v| v.as_vec2()).unwrap_or([0.0, 0.0]);
+            let alpha = pf(params, "alpha", 1.0).clamp(0.0, 1.0);
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let (s, c) = (-angle).sin_cos();
+            let (ox, oy) = (off[0] * w, off[1] * h);
+            let src = layer.clone();
+            resample(layer, &src, move |x, y| {
+                let dx = (x - w * 0.5 - ox) / s_scale;
+                let dy = (y - h * 0.5 - oy) / s_scale;
+                (dx * c - dy * s + w * 0.5, dx * s + dy * c + h * 0.5)
+            });
+            if alpha < 1.0 {
+                for p in layer.px.iter_mut() {
+                    p[3] *= alpha;
+                }
+            }
+            Outcome::Approximate
+        }
+        "colorhot" | "colorhot2" => {
+            // APPROXIMATE: splits the layer luminance into a two-colour tint mix.
+            let tint = hue_tint(params, "tint").unwrap_or([1.0, 1.0, 1.0]);
+            let strength = pf(params, "strength", 1.0).clamp(0.0, 1.0);
+            if short == "colorhot" {
+                let base = hue_tint(params, "color").unwrap_or([1.0, 0.0, 0.0]);
+                for p in layer.px.iter_mut() {
+                    let l = luma(*p);
+                    for c in 0..3 {
+                        p[c] = (p[c] * (1.0 - strength) + (base[c] * 0.5 + tint[c] * 0.5) * l * strength).clamp(0.0, 1.0);
+                    }
+                }
+            } else {
+                for p in layer.px.iter_mut() {
+                    let l = luma(*p);
+                    for c in 0..3 {
+                        p[c] = (p[c] * (1.0 - strength) + tint[c] * l * strength).clamp(0.0, 1.0);
+                    }
+                }
+            }
+            Outcome::Approximate
+        }
+        "flip" => {
+            // APPROXIMATE (2D): card flip around the vertical centre; angle in decidegrees.
+            let angle = pf(params, "angle", 0.0).to_radians();
+            let k = angle.cos().abs().max(0.02);
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let src = layer.clone();
+            resample(layer, &src, move |x, y| ((x - w * 0.5) / k + w * 0.5, y));
+            Outcome::Approximate
+        }
+        "noise" => {
+            // APPROXIMATE: film grain with slider amount, mono option and pixel offsets.
+            let amount = pf(params, "amount", 0.5).clamp(0.0, 1.0);
+            let mono = pb(params, "mono", true);
+            let ox = pf(params, "offsetx", 0.0) as i32;
+            let oy = pf(params, "offsety", 0.0) as i32;
+            let evo = if pb(params, "freeze", false) { 0.0 } else { (time_ms / 1000.0).floor() };
+            for y in 0..layer.h as i32 {
+                for x in 0..layer.w as i32 {
+                    let p = &mut layer.px[(y as u32 * layer.w + x as u32) as usize];
+                    if p[3] <= 1e-5 {
+                        continue;
+                    }
+                    if mono {
+                        let n = hash_noise(x + ox, y + oy, 11.0, evo) - 0.5;
+                        for c in 0..3 {
+                            p[c] = (p[c] + n * amount * 0.5).clamp(0.0, 1.0);
+                        }
+                    } else {
+                        for c in 0..3 {
+                            let n = hash_noise(x + ox + c as i32 * 7919, y + oy, 11.0, evo) - 0.5;
+                            p[c] = (p[c] + n * amount * 0.5).clamp(0.0, 1.0);
+                        }
+                    }
+                }
+            }
+            Outcome::Approximate
+        }
         _ => Outcome::Unimplemented,
     }
 }
@@ -934,7 +1180,9 @@ mod tests {
             "vignette", "coloradj", "hueshift", "threshold", "fade", "lumakey", "chromakey",
             "highlightshadow", "wavewarp", "swirl", "zoomblur", "softglow", "colortemperature",
             "colortune", "colorbalance", "colortint", "colorize", "palettemap", "mirror",
-            "tile", "findedges",
+            "tile", "findedges", "satvib", "channelmap", "channelmaphsv", "dissolve", "wipe",
+            "wipe2", "dblur", "boxblur3", "feather", "flicker", "flicker2", "blink", "blink2",
+            "transform", "colorhot", "colorhot2", "flip", "noise",
         ];
         for short in implemented {
             let id = format!("com.alightcreative.effects.{short}");
@@ -1026,6 +1274,63 @@ mod tests {
         assert_eq!(out, Outcome::Approximate);
         assert_eq!(l.px[3][0], 1.0);
         assert_eq!(l.px[12][0], 1.0, "mirrored column x=12 = 15-3");
+    }
+
+    #[test]
+    fn new_effects_do_the_expected_pixel_math() {
+        // channelmap: swap red and blue channels; copy red into alpha.
+        let mut l = Layer::filled(1, 1, [0.2, 0.4, 0.6, 0.8]);
+        let out = apply(
+            "com.alightcreative.effects.channelmap",
+            &[("red".into(), Value::Float(2.0)), ("green".into(), Value::Float(1.0)), ("blue".into(), Value::Float(0.0)), ("alpha".into(), Value::Float(3.0))],
+            &mut l, 1080, 0.0, 0.0, 1000.0,
+        );
+        assert_eq!(out, Outcome::Applied);
+        assert!((l.px[0][0] - 0.6).abs() < 1e-6 && (l.px[0][2] - 0.2).abs() < 1e-6);
+        // satvib: saturation -1 gives grey.
+        let mut l = Layer::filled(2, 2, [1.0, 0.0, 0.0, 1.0]);
+        let out = apply("com.alightcreative.effects.satvib", &[("saturation".into(), Value::Float(-1.0)), ("vib".into(), Value::Float(1.0))], &mut l, 1080, 0.0, 0.0, 1000.0);
+        assert_eq!(out, Outcome::Approximate);
+        assert!((l.px[0][0] - l.px[0][1]).abs() < 1e-4 && (l.px[0][1] - l.px[0][2]).abs() < 1e-4, "{:?}", l.px[0]);
+        // dissolve amount 0 removes everything, 1 keeps everything.
+        let mut l = Layer::filled(8, 8, [1.0, 1.0, 1.0, 1.0]);
+        apply("com.alightcreative.effects.dissolve", &[("amount".into(), Value::Float(0.0))], &mut l, 1080, 0.0, 0.0, 1000.0);
+        assert!(l.px.iter().all(|p| p[3] == 0.0));
+        let mut l = Layer::filled(8, 8, [1.0, 1.0, 1.0, 1.0]);
+        apply("com.alightcreative.effects.dissolve", &[("amount".into(), Value::Float(1.0))], &mut l, 1080, 0.0, 0.0, 1000.0);
+        assert!(l.px.iter().all(|p| p[3] == 1.0));
+        // wipe with start 0 end 50 keeps the left half and removes the right half.
+        let mut l = Layer::filled(10, 2, [1.0, 0.0, 0.0, 1.0]);
+        apply("com.alightcreative.effects.wipe", &[("start".into(), Value::Float(0.0)), ("end".into(), Value::Float(50.0)), ("angle".into(), Value::Float(0.0)), ("feather".into(), Value::Float(0.0))], &mut l, 10 * 1080 / 10, 0.0, 0.0, 1000.0);
+        assert!(l.px[0][3] > 0.99, "left kept: {:?}", l.px[0]);
+        assert!(l.px[9][3] < 0.01, "right wiped: {:?}", l.px[9]);
+        // blink at local time 0.75 with freq 1 Hz -> off.
+        let mut l = Layer::filled(1, 1, [1.0, 0.0, 0.0, 1.0]);
+        apply("com.alightcreative.effects.blink", &[("freq".into(), Value::Float(1.0))], &mut l, 1080, 750.0, 0.75, 1000.0);
+        assert_eq!(l.px[0][3], 0.0);
+        let mut l = Layer::filled(1, 1, [1.0, 0.0, 0.0, 1.0]);
+        apply("com.alightcreative.effects.blink", &[("freq".into(), Value::Float(1.0))], &mut l, 1080, 250.0, 0.25, 1000.0);
+        assert_eq!(l.px[0][3], 1.0);
+        // transform scale 2 doubles the centre of a single bright pixel.
+        let mut l = Layer::new(16, 16);
+        l.px[8 * 16 + 8] = [1.0, 1.0, 1.0, 1.0];
+        let out = apply("com.alightcreative.effects.transform", &[("scale".into(), Value::Float(2.0)), ("angle".into(), Value::Float(0.0)), ("alpha".into(), Value::Float(1.0))], &mut l, 16 * 1080 / 16, 0.0, 0.0, 1000.0);
+        assert_eq!(out, Outcome::Approximate);
+        let lit = l.px.iter().filter(|p| p[3] > 0.05).count();
+        assert!(lit >= 2, "scaled pixel spreads: {lit}");
+        // dblur spreads a single pixel along the blur direction.
+        let mut l = Layer::new(64, 64);
+        l.px[32 * 64 + 32] = [1.0, 0.0, 0.0, 1.0];
+        let out = apply("com.alightcreative.effects.dblur", &[("strength".into(), Value::Float(1.0)), ("angle".into(), Value::Float(0.0))], &mut l, 64 * 1080 / 64, 0.0, 0.0, 1000.0);
+        assert_eq!(out, Outcome::Applied);
+        let lit = l.px.iter().filter(|p| p[3] > 0.0).count();
+        assert!(lit > 5, "directional blur spreads alpha: {lit}");
+        // noise changes pixels but keeps alpha.
+        let mut l = Layer::filled(8, 8, [0.5, 0.5, 0.5, 1.0]);
+        let before = l.px.clone();
+        apply("com.alightcreative.effects.noise", &[("amount".into(), Value::Float(1.0)), ("mono".into(), Value::Bool(true))], &mut l, 1080, 0.0, 0.0, 1000.0);
+        assert_ne!(l.px, before);
+        assert!(l.px.iter().all(|p| p[3] == 1.0));
     }
 
     #[test]

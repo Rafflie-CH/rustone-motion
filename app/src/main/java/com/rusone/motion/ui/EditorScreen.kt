@@ -101,6 +101,12 @@ fun EditorScreen(vm: EditorViewModel, state: EditorUiState, onBack: () -> Unit) 
                 }) {
                     Text("Export GIF")
                 }
+                OutlinedButton(enabled = !state.busy, onClick = {
+                    val dir = File(vm.getApplication<android.app.Application>().getExternalFilesDir(null) ?: vm.getApplication<android.app.Application>().filesDir, "exports")
+                    vm.exportMp4(dir, summary.fps.toFloatOrNull() ?: 30f)
+                }) {
+                    Text(if (state.busy) "Exporting…" else "Export MP4")
+                }
             }
             Timeline(vm, state, Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp))
         }
@@ -131,12 +137,14 @@ fun EditorScreen(vm: EditorViewModel, state: EditorUiState, onBack: () -> Unit) 
             Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Layers") })
             Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Inspector") })
             Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Effects") })
+            Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text("Graph") })
         }
         Box(Modifier.fillMaxWidth().weight(0.9f)) {
             when (tab) {
                 0 -> LayersTab(vm, state)
                 1 -> InspectorTab(vm, state)
-                else -> EffectsTab(vm, state)
+                2 -> EffectsTab(vm, state)
+                else -> GraphTab(vm, state)
             }
         }
     }
@@ -369,13 +377,172 @@ private fun InspectorTab(vm: EditorViewModel, state: EditorUiState) {
             }
         }
         item {
+            var speedText by remember(layer.id) { mutableStateOf("1.0") }
+            Text("Playback speed", style = MaterialTheme.typography.labelMedium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(value = speedText, onValueChange = { speedText = it }, label = { Text("Speed") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedButton(onClick = { speedText.toFloatOrNull()?.let { vm.setSpeed(it) } }) { Text("Apply") }
+            }
+        }
+        item {
             Text("Blend mode: ${layer.blending}", style = MaterialTheme.typography.labelMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("normal", "screen", "multiply", "overlay", "lighten", "darken").forEach { mode ->
                     OutlinedButton(onClick = { vm.setBlending(mode) }) { Text(mode) }
                 }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+                listOf("mask", "clipping-mask", "exclude", "difference", "hardlight", "softlight").forEach { mode ->
+                    OutlinedButton(onClick = { vm.setBlending(mode) }) { Text(mode) }
+                }
+            }
         }
+        item {
+            Text("Clipping mask", style = MaterialTheme.typography.labelMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = { vm.setClippingMask(true) }) { Text("Set as clipping mask") }
+                OutlinedButton(onClick = { vm.setClippingMask(false) }) { Text("Clear clipping mask") }
+            }
+            Text(
+                "A clipping mask layer is not drawn; its shape clips everything below it in the layer order.",
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+    }
+}
+
+private val GRAPH_PARAMS = listOf("location", "scale", "rotation", "opacity")
+
+private fun gy(y: Float, h: Float): Float = h * (1f - (y + 0.5f) / 2f)
+
+private fun invGy(py: Float, h: Float): Float = (1f - py / h) * 2f - 0.5f
+
+private fun parseCubicBezier(easing: String): FloatArray? {
+    val parts = easing.trim().split(Regex("\\s+"))
+    if (parts.size != 5 || (parts[0] != "cubicBezier" && parts[0] != "cubic-bezier")) return null
+    val nums = FloatArray(4)
+    for (i in 0 until 4) nums[i] = parts[i + 1].toFloatOrNull() ?: return null
+    return nums
+}
+
+@Composable
+private fun GraphTab(vm: EditorViewModel, state: EditorUiState) {
+    val layer = state.summary?.layers?.find { it.id == state.selectedId }
+    if (layer == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("Select a layer to edit its easing curves", color = Color(0xFF8A93A8))
+        }
+        return
+    }
+    var param by remember(layer.id) { mutableStateOf("location") }
+    val keyframes = remember(state.xml, layer.id, param) { vm.trackKeyframes(param) }
+    var selectedKf by remember(state.xml, layer.id, param) { mutableStateOf(0) }
+
+    Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            GRAPH_PARAMS.forEach { p ->
+                if (p == param) Button(onClick = { param = p }) { Text(p) }
+                else OutlinedButton(onClick = { param = p }) { Text(p) }
+            }
+        }
+        if (keyframes.isEmpty()) {
+            Text(
+                "No keyframes on ${layer.label} · $param. Add keyframes in the Inspector (KF position / KF opacity), then return here to edit the curve.",
+                style = MaterialTheme.typography.labelSmall,
+            )
+            return@Column
+        }
+        val safeKf = selectedKf.coerceIn(0, keyframes.size - 1)
+        val kf = keyframes[safeKf]
+        val parsed = parseCubicBezier(kf.easing)
+        val kfKey = "${layer.id}|$param|${kf.t}|${kf.easing}"
+        var x1 by remember(kfKey) { mutableStateOf(parsed?.get(0) ?: 0.42f) }
+        var y1 by remember(kfKey) { mutableStateOf(parsed?.get(1) ?: 0.0f) }
+        var x2 by remember(kfKey) { mutableStateOf(parsed?.get(2) ?: 0.58f) }
+        var y2 by remember(kfKey) { mutableStateOf(parsed?.get(3) ?: 1.0f) }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            keyframes.forEachIndexed { i, k ->
+                val label = "t=${"%.2f".format(k.t)}"
+                if (i == safeKf) Button(onClick = { selectedKf = i }) { Text(label) }
+                else OutlinedButton(onClick = { selectedKf = i }) { Text(label) }
+            }
+        }
+        Text(
+            "Keyframe t=${"%.3f".format(kf.t)} value=${kf.value} · easing: ${kf.easing}",
+            style = MaterialTheme.typography.labelSmall,
+        )
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .height(200.dp)
+                .background(Color(0xFF151A26))
+                .pointerInput(kfKey) {
+                    var active = 1
+                    detectDragGestures(
+                        onDragStart = { off ->
+                            val w = size.width.toFloat()
+                            val h = size.height.toFloat()
+                            val p1 = Offset(x1 * w, gy(y1, h))
+                            val p2 = Offset(x2 * w, gy(y2, h))
+                            active = if ((off - p1).getDistance() <= (off - p2).getDistance()) 1 else 2
+                        },
+                        onDrag = { change, _ ->
+                            val w = size.width.toFloat()
+                            val h = size.height.toFloat()
+                            val nx = (change.position.x / w).coerceIn(0f, 1f)
+                            val ny = invGy(change.position.y, h).coerceIn(-0.5f, 1.5f)
+                            if (active == 1) {
+                                x1 = nx
+                                y1 = ny
+                            } else {
+                                x2 = nx
+                                y2 = ny
+                            }
+                            change.consume()
+                        },
+                    )
+                },
+        ) {
+            val w = size.width
+            val h = size.height
+            for (i in 0..4) {
+                drawLine(Color(0xFF2C3550), Offset(w * i / 4f, 0f), Offset(w * i / 4f, h), strokeWidth = 1f)
+                drawLine(Color(0xFF2C3550), Offset(0f, h * i / 4f), Offset(w, h * i / 4f), strokeWidth = 1f)
+            }
+            drawLine(Color(0xFF55607A), Offset(0f, gy(0f, h)), Offset(w, gy(1f, h)), strokeWidth = 1.5f)
+            val p1 = Offset(x1 * w, gy(y1, h))
+            val p2 = Offset(x2 * w, gy(y2, h))
+            drawLine(ACCENT, Offset(0f, gy(0f, h)), p1, strokeWidth = 1.5f)
+            drawLine(KEYFRAME, Offset(w, gy(1f, h)), p2, strokeWidth = 1.5f)
+            var prev = Offset(0f, gy(0f, h))
+            for (i in 1..64) {
+                val s = i / 64f
+                val u = 1f - s
+                val bx = 3f * u * u * s * x1 + 3f * u * s * s * x2 + s * s * s
+                val by = 3f * u * u * s * y1 + 3f * u * s * s * y2 + s * s * s
+                val cur = Offset(bx * w, gy(by, h))
+                drawLine(Color.White, prev, cur, strokeWidth = 2.5f)
+                prev = cur
+            }
+            drawCircle(ACCENT, radius = 8f, center = p1)
+            drawCircle(KEYFRAME, radius = 8f, center = p2)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedButton(onClick = { x1 = 0f; y1 = 0f; x2 = 1f; y2 = 1f }) { Text("Linear") }
+            OutlinedButton(onClick = { x1 = 0.25f; y1 = 0.1f; x2 = 0.25f; y2 = 1f }) { Text("Ease") }
+            OutlinedButton(onClick = { x1 = 0.42f; y1 = 0f; x2 = 0.58f; y2 = 1f }) { Text("Ease in-out") }
+        }
+        Button(onClick = {
+            vm.setKeyframeEasing(
+                kf.t,
+                param,
+                "cubicBezier ${"%.4f".format(x1)} ${"%.4f".format(y1)} ${"%.4f".format(x2)} ${"%.4f".format(y2)}",
+            )
+        }) { Text("Apply curve to keyframe") }
+        Text(
+            "Drag the two handles to edit the cubic Bezier curve, then apply. The preview and timeline update from the engine interpolation.",
+            style = MaterialTheme.typography.labelSmall,
+        )
     }
 }
 

@@ -116,6 +116,52 @@ pub fn transform_keyframe_times(el: &Element) -> Vec<f32> {
     out
 }
 
+/// JSON list of the keyframes of one track: `[{"t":0.0,"value":"...","easing":"..."}]`.
+/// `kind` is `transform`, `effect` (with `effect` id) or `shape`. Used by the graph
+/// editor UI to show and edit the curve of each keyframe.
+pub fn track_json(scene: &Scene, id: i64, kind: &str, param: &str, effect: Option<&str>) -> Result<String, String> {
+    let el = scene.element(id).ok_or_else(|| format!("no element with id {id}"))?;
+    let track = match kind {
+        "transform" => match param {
+            "location" => &el.transform.location,
+            "pivot" | "anchor" => &el.transform.pivot,
+            "scale" => &el.transform.scale,
+            "skew" => &el.transform.skew,
+            "rotation" => &el.transform.rotation,
+            "opacity" => &el.transform.opacity,
+            other => return Err(format!("unknown transform property '{other}'")),
+        },
+        "effect" => {
+            let fx_id = effect.ok_or_else(|| "missing effect id".to_string())?;
+            let fx = el.effects.iter().find(|f| f.id == fx_id).ok_or_else(|| format!("element {id} has no effect {fx_id}"))?;
+            &fx.param(param).ok_or_else(|| format!("effect {fx_id} has no param {param}"))?.track
+        }
+        "shape" => match &el.kind {
+            crate::model::ElementKind::Shape(sh) => &sh
+                .params
+                .iter()
+                .find(|p| p.name == param)
+                .ok_or_else(|| format!("shape has no param {param}"))?
+                .track,
+            _ => return Err(format!("element {id} is not a shape")),
+        },
+        other => return Err(format!("unknown target kind '{other}'")),
+    };
+    let mut sorted = track.keyframes.clone();
+    sorted.sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap_or(std::cmp::Ordering::Equal));
+    let items: Vec<serde_json::Value> = sorted
+        .iter()
+        .map(|k| {
+            serde_json::json!({
+                "t": k.t,
+                "value": k.value.to_xml(),
+                "easing": k.easing.to_string(),
+            })
+        })
+        .collect();
+    Ok(serde_json::Value::Array(items).to_string())
+}
+
 pub fn element_is_animated(el: &Element) -> bool {
     let tf = &el.transform;
     track_animated(&tf.location)
@@ -159,6 +205,27 @@ mod tests {
         let (_, lt) = visible_elements(&s, 1000.0)[0];
         assert!((lt - 0.5).abs() < 1e-5);
         assert!(visible_elements(&s, 1501.0).is_empty());
+    }
+
+    #[test]
+    fn track_json_lists_keyframes_with_easing() {
+        use crate::easing::Easing;
+        use crate::keyframe::{Keyframe, Track};
+        let mut s = Scene::new_project("t", 100, 100, 1000.0);
+        let mut el = Element::shape(1, "A", ".rect", 0.0, 1000.0);
+        el.transform.opacity = Track::animated(vec![
+            Keyframe { t: 0.0, value: Value::Float(0.0), easing: Easing::CubicBezier(0.42, 0.0, 0.58, 1.0) },
+            Keyframe { t: 1.0, value: Value::Float(1.0), easing: Easing::Linear },
+        ]);
+        s.add_element(el);
+        let j = track_json(&s, 1, "transform", "opacity", None).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&j).unwrap();
+        assert_eq!(v.as_array().unwrap().len(), 2);
+        assert_eq!(v[0]["easing"], "cubicBezier 0.42 0.0 0.58 1.0");
+        assert_eq!(v[1]["value"], "1.000000");
+        assert!(track_json(&s, 1, "transform", "nope", None).is_err());
+        assert!(track_json(&s, 99, "transform", "opacity", None).is_err());
+        assert!(track_json(&s, 1, "effect", "strength", Some("com.alightcreative.effects.invert")).is_err());
     }
 
     #[test]

@@ -407,6 +407,23 @@ pub fn render_frame(scene: &Scene, time_ms: f32, out_w: u32, out_h: u32) -> Fram
         if paths.is_empty() {
             continue;
         }
+
+        if el.clipping_mask {
+            // Clipping mask layer: the layer is not drawn itself. Its coverage clips the
+            // composite below it (everything already painted in z-order).
+            // Stacking rule of the reference app for `clippingMask="true"` is UNVERIFIED;
+            // community docs only name the attribute.
+            let mut cover = Layer::new(out_w, out_h);
+            raster_paths(&mut cover, &paths, &m, color_at.as_ref());
+            for (dst, c) in canvas.px.iter_mut().zip(cover.px.iter()) {
+                dst[3] *= c[3];
+                if dst[3] <= 1e-6 {
+                    *dst = [0.0, 0.0, 0.0, 0.0];
+                }
+            }
+            report.rendered_elements += 1;
+            continue;
+        }
         report.rendered_elements += 1;
 
         // Visible (enabled) effects in stack order.
@@ -782,6 +799,80 @@ mod tests {
             }
         }
         assert_eq!(images, 10);
+    }
+
+    #[test]
+    fn clipping_mask_layer_clips_the_composite_below() {
+        let mut s = Scene::new_project("t", 100, 100, 1000.0);
+        s.bgcolor = Color::rgba(0.0, 0.0, 0.0, 0.0);
+        let mut red = Element::shape(1, "Red", ".rect", 0.0, 1000.0);
+        red.transform.location.value = Value::Vec3([50.0, 50.0, 0.0]);
+        red.transform.scale.value = Value::Vec2([0.4, 0.4]); // 10..90
+        red.fill_color = Some(Track::fixed(Value::Color(Color::rgba(1.0, 0.0, 0.0, 1.0))));
+        s.add_element(red);
+        let mut mask = Element::shape(2, "Mask", ".rect", 0.0, 1000.0);
+        mask.transform.location.value = Value::Vec3([50.0, 50.0, 0.0]);
+        mask.transform.scale.value = Value::Vec2([0.15, 0.15]); // 35..65
+        mask.clipping_mask = true;
+        mask.fill_color = Some(Track::fixed(Value::Color(Color::rgba(0.0, 0.0, 1.0, 1.0))));
+        s.add_element(mask);
+        let f = render_frame(&s, 0.0, 100, 100);
+        assert_eq!(pixel(&f, 50, 50), [255, 0, 0, 255], "inside mask shows the clipped red layer, not the blue mask");
+        assert_eq!(pixel(&f, 20, 50), [0, 0, 0, 0], "outside the mask the composite is clipped");
+        assert_eq!(pixel(&f, 80, 50), [0, 0, 0, 0], "red outside the mask is clipped");
+        assert_eq!(f.report.rendered_elements, 2);
+    }
+
+    #[test]
+    fn mask_blend_modes_restrict_alpha_in_render() {
+        // Top layer uses blend mode `mask`: it only shows where the layer below is opaque.
+        let mut s = red_rect_scene(); // black opaque background + red 40x40 at centre
+        let mut top = Element::shape(2, "Top", ".rect", 0.0, 1000.0);
+        top.transform.location.value = Value::Vec3([70.0, 50.0, 0.0]);
+        top.transform.scale.value = Value::Vec2([0.4, 0.2]); // 50..90 x 40..60
+        top.fill_color = Some(Track::fixed(Value::Color(Color::parse("#FF0000FF").unwrap())));
+        top.blending = Some(BlendMode::Mask);
+        s.add_element(top);
+        let f = render_frame(&s, 0.0, 100, 100);
+        // Overlap region (x 50..70 on red) gets the blue top colour.
+        assert_eq!(pixel(&f, 60, 50), [0, 0, 255, 255]);
+        // Region where only the top layer exists: backdrop is the opaque black bg, so the
+        // mask mode shows the source there (alpha = 1 * 1).
+        assert_eq!(pixel(&f, 80, 50), [0, 0, 255, 255]);
+        // On a transparent backdrop the top layer disappears completely.
+        let mut s2 = Scene::new_project("t", 100, 100, 1000.0);
+        s2.bgcolor = Color::rgba(0.0, 0.0, 0.0, 0.0);
+        let mut only = Element::shape(1, "Only", ".rect", 0.0, 1000.0);
+        only.transform.location.value = Value::Vec3([50.0, 50.0, 0.0]);
+        only.transform.scale.value = Value::Vec2([0.4, 0.4]);
+        only.fill_color = Some(Track::fixed(Value::Color(Color::rgba(1.0, 0.0, 0.0, 1.0))));
+        only.blending = Some(BlendMode::Mask);
+        s2.add_element(only);
+        let f2 = render_frame(&s2, 0.0, 100, 100);
+        assert_eq!(pixel(&f2, 50, 50), [0, 0, 0, 0], "mask blend over transparent backdrop is empty");
+    }
+
+    #[test]
+    fn speed_map_remaps_local_time_in_render() {
+        // speed ramp 0 -> 1: remapped u' = u^2, so at scene time 500 ms (u=0.5) the
+        // layer is evaluated at u'=0.25.
+        let mut s = red_rect_scene();
+        let el = s.element_mut(1).unwrap();
+        el.speed_map = Some(Track::animated(vec![
+            Keyframe { t: 0.0, value: Value::Float(0.0), easing: Easing::Linear },
+            Keyframe { t: 1.0, value: Value::Float(1.0), easing: Easing::Linear },
+        ]));
+        let lt = s.element(1).unwrap().local_time(500.0);
+        assert!((lt - 0.25).abs() < 0.02, "speed ramp remaps 0.5 -> 0.25: {lt}");
+        // x keyframed 0..100 over the layer: at u=0.5 (u'=0.25) x = 25 instead of 50.
+        s.element_mut(1).unwrap().transform.location = Track::animated(vec![
+            Keyframe { t: 0.0, value: Value::Vec3([20.0, 50.0, 0.0]), easing: Easing::Linear },
+            Keyframe { t: 1.0, value: Value::Vec3([80.0, 50.0, 0.0]), easing: Easing::Linear },
+        ]);
+        s.element_mut(1).unwrap().transform.scale.value = Value::Vec2([0.1, 0.2]);
+        let f = render_frame(&s, 500.0, 100, 100);
+        assert_eq!(pixel(&f, 35, 50), [255, 0, 0, 255], "x = 20 + 60*0.25 = 35");
+        assert_eq!(pixel(&f, 50, 50), [0, 0, 0, 255], "linear time would put it at 50");
     }
 
     #[test]

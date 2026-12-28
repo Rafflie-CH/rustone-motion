@@ -379,9 +379,49 @@ impl Element {
         (self.end_time - self.start_time).max(1.0)
     }
 
-    /// Normalised local time in `[0,1]` for a scene time in milliseconds.
+    /// Normalised local time in `[0,1]` for a scene time in milliseconds, after applying
+    /// the layer speed (single `speed` attribute or `<speedMap>` keyframes).
     pub fn local_time(&self, scene_time: f32) -> f32 {
-        ((scene_time - self.start_time) / self.duration()).clamp(0.0, 1.0)
+        let u = ((scene_time - self.start_time) / self.duration()).clamp(0.0, 1.0);
+        self.remapped_time(u)
+    }
+
+    /// Speed remap of a linear local time `u` in `[0,1]`.
+    ///
+    /// The speed track gives a speed multiplier over local time. The content time is the
+    /// normalised integral of speed: `f(u) = integral_0^u speed(t) dt / integral_0^1 speed(t) dt`.
+    /// Speed 1 everywhere (or no speed track) is the identity. A speed of 2 everywhere is
+    /// also the identity for the whole layer (the clip simply covers twice the source),
+    /// while a ramp (0 -> 1) maps `u = 0.5` to `0.25`.
+    /// Reference semantics of the real app are UNVERIFIED (community docs only name the
+    /// `speed` / `speedMap` fields).
+    pub fn remapped_time(&self, u: f32) -> f32 {
+        let Some(sm) = &self.speed_map else {
+            return u;
+        };
+        if sm.keyframes.is_empty() && (sm.value.as_f32() - 1.0).abs() < 1e-6 {
+            return u;
+        }
+        let speed_at = |t: f32| -> f32 { sm.evaluate(t).as_f32().max(0.0) };
+        // Trapezoid integration with 64 samples (piecewise-linear speed is not smooth at
+        // keyframe times, but 64 steps keep the error below 1e-3 for typical maps).
+        const N: usize = 64;
+        let integrate = |end: f32| -> f32 {
+            let mut acc = 0.0f32;
+            let mut prev = speed_at(0.0);
+            for i in 1..=N {
+                let t = end * i as f32 / N as f32;
+                let s = speed_at(t);
+                acc += 0.5 * (prev + s) * (end / N as f32);
+                prev = s;
+            }
+            acc
+        };
+        let total = integrate(1.0);
+        if total <= 1e-6 {
+            return u;
+        }
+        (integrate(u) / total).clamp(0.0, 1.0)
     }
 
     pub fn visible_at(&self, scene_time: f32) -> bool {

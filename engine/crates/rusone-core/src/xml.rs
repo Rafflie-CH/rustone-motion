@@ -330,6 +330,9 @@ fn parse_element(node: Node, warnings: &mut Vec<String>) -> Result<Element, Stri
                 }
             },
             "parent" => el.parent = v.parse().ok(),
+            "speed" => {
+                el.speed_map = Some(Track::fixed(crate::value::Value::Float(v.parse().unwrap_or(1.0))));
+            }
             "s" => match &mut el.kind {
                 ElementKind::Shape(s) => s.template = Some(v.to_string()),
                 _ => el.extra_attrs.push(("s".into(), v.to_string())),
@@ -770,6 +773,14 @@ fn element_tag(el: &Element) -> Tag {
     }
     if let Some(p) = el.parent {
         t = t.attr("parent", p.to_string());
+    }
+    if let Some(sm) = &el.speed_map {
+        if sm.keyframes.len() <= 1 {
+            let v = sm.keyframes.first().map(|k| k.value.as_f32()).unwrap_or_else(|| sm.value.as_f32());
+            if (v - 1.0).abs() > 1e-6 {
+                t = t.attr("speed", fmt_num(v));
+            }
+        }
     }
     for (k, v) in &el.extra_attrs {
         t = t.attr(k, v.clone());

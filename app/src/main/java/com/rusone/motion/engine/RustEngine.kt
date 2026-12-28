@@ -26,6 +26,12 @@ data class LayerInfo(
     val effectIds: List<String>,
 )
 
+data class KeyframeInfo(
+    val t: Float,
+    val value: String,
+    val easing: String,
+)
+
 data class SceneSummary(
     val title: String,
     val width: Int,
@@ -57,6 +63,9 @@ object RustEngine {
     private external fun nativeRenderPng(xml: String, timeMs: Float, width: Int, height: Int): ByteArray
     private external fun nativeRenderReportJson(xml: String, timeMs: Float, width: Int, height: Int): String
     private external fun nativeRenderGif(xml: String, fps: Float, width: Int, height: Int): ByteArray
+    private external fun nativeTrackJson(
+        xml: String, id: Long, kind: String, param: String, effect: String,
+    ): String
 
     fun version(): String = nativeVersion()
 
@@ -83,6 +92,23 @@ object RustEngine {
     /** Render every frame at [fps] and return animated GIF89a bytes. */
     fun renderGif(xml: String, fps: Float, width: Int, height: Int): ByteArray =
         nativeRenderGif(xml, fps, width, height)
+
+    /** Keyframes of one track for the graph editor, sorted by time. */
+    fun track(xml: String, id: Long, kind: String, param: String, effectId: String? = null): List<KeyframeInfo> {
+        val arr = JSONArray(nativeTrackJson(xml, id, kind, param, effectId ?: ""))
+        val out = ArrayList<KeyframeInfo>(arr.length())
+        for (i in 0 until arr.length()) {
+            val k = arr.getJSONObject(i)
+            out.add(
+                KeyframeInfo(
+                    t = k.getDouble("t").toFloat(),
+                    value = k.optString("value", ""),
+                    easing = k.optString("easing", "linear"),
+                )
+            )
+        }
+        return out
+    }
 
     /** Effect catalogue JSON: array of {id, category, tags, params:[{tag,id,default,min,max,type}]}. */
     fun catalogJson(): String = nativeCatalogJson()
