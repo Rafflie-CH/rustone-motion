@@ -201,6 +201,32 @@ pub extern "system" fn Java_com_rusone_motion_engine_RustEngine_nativeRenderPng<
     })
 }
 
+/// Render the whole scene at `fps` and return animated GIF89a bytes.
+#[no_mangle]
+pub extern "system" fn Java_com_rusone_motion_engine_RustEngine_nativeRenderGif<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    xml: JString<'local>,
+    fps: jfloat,
+    width: jint,
+    height: jint,
+) -> jbyteArray {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let res = (|| {
+            if width <= 0 || height <= 0 || width > 4096 || height > 4096 {
+                return Err(format!("invalid gif size {width}x{height}"));
+            }
+            if !(fps.is_finite() && fps > 0.0 && fps <= 60.0) {
+                return Err(format!("invalid gif frame rate {fps}"));
+            }
+            let text = read_string(env, &xml)?;
+            let scene = parse(&text)?;
+            rusone_render::render_gif(&scene, fps, width as u32, height as u32).map(|(gif, _)| gif)
+        })();
+        bytes_result(env, res)
+    })
+}
+
 /// JSON render report: rendered elements, effects that are not implemented / approximate,
 /// and warnings. Lets the UI show real limitations instead of hiding them.
 #[no_mangle]

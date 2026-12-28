@@ -18,10 +18,10 @@ emulator run exists.
 | 6 | Transform | ✅ (defaults/attrs) | ✅ | ✅ code | ✅ | ✅ 5 tests | JALAN engine / UI BELUM DITES |
 | 7 | Masking | ✅ (clippingMask attr) | ❌ rendering | ❌ | ❌ | ❌ | BELUM |
 | 8 | Blending | ✅ (29 ids) | ✅ ids + 26 formulas | ✅ code | ✅ | ✅ 6 tests | SEBAGIAN (soft-overlay approx.) |
-| 9 | Effects | ✅ 315 in catalogue | 11 of 315 render | ✅ browser code | 11 implemented | ✅ tests | SEBAGIAN |
+| 9 | Effects | ✅ 315 in catalogue | 35 of 315 render (24 exact + 10 approx + lift) | ✅ browser code | 35 implemented | ✅ tests (catalogue default run + pixel math) | SEBAGIAN |
 | 10 | Export MP4 | ✅ (vendor) | ❌ | ❌ | ❌ | ❌ | BELUM |
 | 11 | Export PNG | ✅ | ✅ engine | ✅ code | ✅ | ✅ PNG valid, CLI 3 files | JALAN engine / UI BELUM DITES |
-| 12 | Export GIF | ✅ | ❌ | ❌ | ❌ | ❌ | BELUM |
+| 12 | Export GIF | ✅ | ✅ engine (GIF89a, 216 colours) | ✅ code (Export GIF button) | ✅ | ✅ 4 tests + Pillow decode of CLI output (20 frames, 100 ms, loop 0) | JALAN engine / UI BELUM DITES |
 | 13 | Audio | ✅ (layer tag, gain) | parse/write only | ❌ | ❌ | ❌ | SEBAGIAN |
 | 14 | Video import | ✅ | ❌ | ❌ | ❌ | ❌ | BELUM |
 | 15 | Project save/load (XML) | ✅ (format docs) | ✅ | ✅ code | ✅ | ✅ round-trip tests | JALAN engine / UI BELUM DITES |
@@ -60,7 +60,9 @@ app). When the APK is available, this section must be filled from real captures.
 | Undo / Redo | restore previous XML | code only | ❌ | BELUM DITES |
 | Drag keyframe in timeline (UI) | move KF | not implemented | ❌ | BELUM |
 | Pinch zoom / pan canvas (UI) | view transform | not implemented | ❌ | BELUM |
-| Effects: add, set param, output changes | pixel change | blur spreads alpha, brightness test, edit ops test | ✅ engine | JALAN engine / UI BELUM DITES |
+| Effects: add, set param, output changes | pixel change | blur spreads alpha, brightness test, edit ops test; 35 ids run with catalogue defaults | ✅ engine | JALAN engine / UI BELUM DITES |
+| Effects: fade in/out by element time | alpha ramp | `fade_effect_uses_element_local_time`: 0 / 0.5 / 1 at 0 / 250 / 500 ms | ✅ engine | JALAN engine |
+| Export GIF | playable animation | `gif_export_produces_animated_gif`, CLI → `examples/demo.gif`, Pillow decoded 20 frames | ✅ engine | JALAN engine / UI BELUM DITES |
 | Copy Background + invert grade | invert composite | render test | ✅ engine | JALAN engine |
 | Parenting moves child | composed matrix | render test | ✅ engine | JALAN engine |
 

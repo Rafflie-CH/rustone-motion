@@ -89,7 +89,7 @@ marked `UNVERIFIED`.
 |---|---------|--------|----------------|----------|-------|
 | 42 | Effect catalogue (315 ids, categories, parameter definitions) | JALAN | `data/effect_catalog.json` (generated from decompiled assets) | T-core `catalog::tests::*` | Only metadata; no shader code |
 | 43 | Add / remove effect, set parameter, keyframe parameter (engine) | JALAN | `effectAdd`, `effectRemove`, `effectParam`, `keyframe {kind:"effect"}` | T-core edit tests | |
-| 44 | Effect execution in renderer | SEBAGIAN | 9 implemented + `lift` (special) + 1 approximate: gaussianblur, brightcont2, invert, exposure, mosaic, pixelate, sharpen, noise3, vignette, softglow (approx), lift | T-core effects tests + render tests | **11 of 315**. Remaining 304 are reported by the renderer in `unimplemented_effects` (never silently ignored) |
+| 44 | Effect execution in renderer | SEBAGIAN | **24 exact** (gaussianblur, boxblur, boxblur2, fastboxblur, brightcont, brightcont2, invert, exposure, mosaic, pixelate, sharpen, unsharpmask, noise3, vignette, coloradj, hueshift, threshold, fade, lumakey, chromakey, highlightshadow, wavewarp, swirl, zoomblur) + `lift` (special) + **10 approximate** (softglow, colortemperature, colortune, colorbalance, colortint, colorize, palettemap, mirror, tile, findedges) | T-core `every_implemented_effect_runs_with_defaults` (each id exists in the catalogue and runs with catalogue defaults), `color_and_matte_effects_do_the_expected_pixel_math`, `geometric_effects_move_pixels`, render tests | **35 of 315**. Remaining 280 are reported in `unimplemented_effects` (never silently ignored). Parameter ids/types/defaults come from the embedded catalogue; exact reference formulas for the 10 approximate effects are UNVERIFIED |
 | 45 | Parameter metadata for all effects | JALAN | `catalog.rs` | T-core | Defaults/ranges/tags available to UI |
 | 46 | Shader (GLSL/wgpu) pipeline | BELUM | — | — | CPU renderer only |
 
@@ -100,7 +100,7 @@ marked `UNVERIFIED`.
 | 47 | PNG frame export | JALAN (engine) | `render_png` | T-core `png_output_has_valid_signature_and_size`, T-cli `render` → 3 real PNGs | Android "Export PNG" button BELUM DITES |
 | 48 | Frame sequence generation at fps | JALAN (engine) | `render_all_frames`, `eval::frame_times` | T-core `frame_times_cover_duration`, `export_pipeline_produces_expected_frame_count` | |
 | 49 | MP4 export (MediaCodec + MediaMuxer) | BELUM | — | — | Stack mandates MediaCodec/MediaMuxer, no FFmpeg |
-| 50 | GIF export | BELUM | — | — | |
+| 50 | GIF export | JALAN (engine) | `rusone-render/src/gif.rs` (pure-Rust GIF89a: 216-colour cube, LZW, disposal 2, NETSCAPE loop), `render_gif`, JNI `nativeRenderGif`, CLI `gif` | T-core 3 gif tests + `gif_export_produces_animated_gif` (10 frames at 10 fps); T-cli `rusone gif examples/demo.xml examples/demo.gif 10 270 480` → 71,626 bytes; Pillow decodes it: GIF 270x480, 20 frames, 100 ms, loop 0, frames differ (33k–56k px vs frame 0) | Android "Export GIF" button BELUM DITES (never compiled). Exact AM palette/dither behaviour UNVERIFIED |
 | 51 | Video import / decode / trim / sync | BELUM | — | — | |
 | 52 | Audio import / playback / export | BELUM | — | — | |
 
@@ -139,12 +139,12 @@ here; CI not yet run).
 ## Counter
 
 Total tracked rows: 66.
-- **JALAN: 29** — rows 1, 2, 3, 4, 5, 6, 7, 9, 16, 17, 19, 20, 21, 22, 24, 27, 28, 29, 30, 31, 35, 37, 38, 41, 42, 43, 45, 47, 48
+- **JALAN: 30** — rows 1, 2, 3, 4, 5, 6, 7, 9, 16, 17, 19, 20, 21, 22, 24, 27, 28, 29, 30, 31, 35, 37, 38, 41, 42, 43, 45, 47, 48, 50
 - **SEBAGIAN: 15** — rows 10, 11, 12, 13, 14, 15, 18, 23, 26, 32, 33, 36, 40, 44, 63
 - **BELUM DITES: 11** — rows 53–62 (Android UI/app rows), 65 (CI workflow)
-- **BELUM: 9** — rows 25, 34, 39, 46, 49, 50, 51, 52, 64
+- **BELUM: 8** — rows 25, 34, 39, 46, 49, 51, 52, 64
 - **BLOCKED: 2** — rows 8, 66
 
-29 + 15 + 11 + 9 + 2 = 66. Progress: **29/66 = 43.9% JALAN** (engine-level features count
+30 + 15 + 11 + 8 + 2 = 66. Progress: **30/66 = 45.5% JALAN** (engine-level features count
 as JALAN only where a passing test or CLI run exists; all Android UI rows are BELUM DITES
-until the app is actually built and run).
+until the app is actually built and run). Session 2: GIF export row 50 moved BELUM → JALAN (engine).

@@ -95,6 +95,12 @@ fun EditorScreen(vm: EditorViewModel, state: EditorUiState, onBack: () -> Unit) 
                 OutlinedButton(onClick = { vm.exportPng(File(vm.getApplication<android.app.Application>().getExternalFilesDir(null) ?: vm.getApplication<android.app.Application>().filesDir, "exports")) }) {
                     Text("Export PNG")
                 }
+                OutlinedButton(onClick = {
+                    val dir = File(vm.getApplication<android.app.Application>().getExternalFilesDir(null) ?: vm.getApplication<android.app.Application>().filesDir, "exports")
+                    vm.exportGif(dir, summary.fps.toFloatOrNull() ?: 30f)
+                }) {
+                    Text("Export GIF")
+                }
             }
             Timeline(vm, state, Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp))
         }

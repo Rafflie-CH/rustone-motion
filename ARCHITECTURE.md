@@ -20,7 +20,8 @@
         │   rusone-core                          rusone-render                       │
         │   ├ model.rs   Scene / Element / ...   ├ shapes.rs  (template outlines)   │
         │   ├ xml.rs     AM scene XML R/W        ├ font.rs    (5x7 bitmap font)     │
-        │   ├ keyframe.rs Track/Keyframe         ├ effects.rs (CPU effects)         │
+        │   ├ effects.rs (36 CPU effect ids)    │
+        │   ├ gif.rs     (GIF89a + LZW encoder) │
         │   ├ easing.rs  cubic bezier etc.       └ lib.rs     (rasteriser, compose, │
         │   ├ transform.rs 2D affine matrix                 PNG encoder)           │
         │   ├ blend.rs   29 modes + W3C compositing                                │
@@ -69,7 +70,9 @@ Per frame at time `t` (ms):
    local space, even-odd inside test; colour evaluated at the pixel centre.
 6. Apply the effect stack. `lift` as first effect = Copy Background: layer starts as a
    copy of the composite below, alpha multiplied by the layer's coverage mask. Other
-   effects run on the layer buffer.
+   effects run on the layer buffer (`effects::apply(id, params, layer, out_w, time_ms,
+   local_t, dur_ms)`; time-relative effects such as `fade` use the element-local time).
+   Implemented: 24 exact + 10 approximate ids (see `FITUR.md` row 44).
 7. Composite layer over the canvas with `opacity` and `blendMode` using W3C source-over
    with blend function.
 
@@ -80,6 +83,14 @@ Output: `Frame { width, height, rgba: Vec<u8> }`, `Frame::to_png()`.
 - JNI calls are synchronous from Kotlin; `EditorViewModel` runs them on
   `Dispatchers.Default` and cancels/restarts preview jobs.
 - No global mutable state in Rust; each call parses the XML it receives.
+
+## Export
+
+- PNG: `render_png` → `Frame::to_png()` (png crate).
+- GIF: `render_gif(scene, fps, w, h)` renders every frame at `fps` and encodes an animated
+  GIF89a in pure Rust (`gif.rs`: 6x6x6 colour cube + transparent index, LZW with 9–12 bit
+  codes, disposal 2, NETSCAPE2.0 infinite loop, delay = round(100/fps) centiseconds).
+- MP4 (MediaCodec/MediaMuxer): not implemented.
 
 ## Not in this architecture yet
 

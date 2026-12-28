@@ -21,7 +21,7 @@ test result: ok. 0 passed; 0 failed ...                                       (r
 test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out  (rusone-render)
 ```
 
-Total: **74 passed, 0 failed**.
+Total (session 1): **74 passed, 0 failed**. Session 2 adds 9 render tests → **83 passed, 0 failed** (see section 6).
 
 Core test coverage (names):
 - `color`: `parses_aarrggbb`, `parses_lowercase_and_short_form`
@@ -137,3 +137,76 @@ Second run: **`presets parsed ok=13 fail=0`**, **`example scenes parsed ok=6 fai
 
 This proves the reader and validator accept the real preset format corpus. It does NOT
 prove that the reference app opens files we write (no APK available → BLOCKED).
+
+## 6. Session 2 (2026-12-28, later)
+
+### Environment check (Langkah 0)
+
+```
+GITHUB_TOKEN=MISSING   GH_TOKEN=MISSING
+RUSONE_KEYSTORE_BASE64=MISSING RUSONE_KEYSTORE_PASSWORD=MISSING RUSONE_KEY_ALIAS=MISSING RUSONE_KEY_PASSWORD=MISSING
+git /usr/bin/git      cargo, rustc in ~/.cargo/bin
+java: NOT FOUND  javac: NOT FOUND  gradle: NOT FOUND  adb: NOT FOUND  apksigner: NOT FOUND  sdkmanager: NOT FOUND
+api.github.com http=200   crates.io http=200
+```
+
+→ `BLOCKED: GITHUB_TOKEN tidak ditemukan`. Repo creation, push, CI, APK and Release were
+not attempted.
+
+### Rust tests
+
+```bash
+cargo test --workspace --manifest-path engine/Cargo.toml
+```
+
+```
+rusone-core:   53 passed; 0 failed
+rusone-render: 30 passed; 0 failed
+```
+
+83 passed, 0 failed. New render tests:
+- `effects::tests::every_implemented_effect_runs_with_defaults` — each of the 35 ids
+  exists in the 315-effect catalogue, runs with the catalogue default parameters, returns
+  Applied/Approximate (never Unimplemented) and leaves only finite, non-negative pixels.
+- `effects::tests::color_and_matte_effects_do_the_expected_pixel_math` — threshold,
+  lumakey, chromakey, coloradj desaturation, fade at local time 0 and 0.5.
+- `effects::tests::geometric_effects_move_pixels` — swirl moves/spreads alpha, zoomblur
+  spreads alpha, mirror copies the left half to the right.
+- `tests::fade_effect_uses_element_local_time` — rendered pixels 0 / 128 / 255 red at
+  0 / 250 / 500 ms.
+- `tests::hueshift_effect_rotates_hue_reported_as_applied` — red + 1200 (120°) → green.
+- `tests::gif_export_produces_animated_gif` — 10 fps × 1 s → 10 image descriptors, header
+  and trailer valid.
+- `gif::tests::gif_has_valid_header_screen_descriptor_and_trailer`,
+  `gif_frame_count_matches_and_transparent_pixels_are_indexed`,
+  `gif_rejects_empty_and_mismatched_frames`.
+
+### GIF export end-to-end
+
+```bash
+cargo build --release --workspace --manifest-path engine/Cargo.toml
+engine/target/release/rusone gif examples/demo.xml examples/demo.gif 10 270 480
+```
+
+```
+wrote examples/demo.gif (71626 bytes, 270x480, 10 fps) rendered_elements=3 unimplemented=[] approximate=[] warnings=[]
+examples/demo.gif: GIF image data, version 89a, 270 x 480
+```
+
+Decoded with Pillow in a temporary venv (`pip install pillow` in /tmp/venv; system pip is
+blocked by PEP 668):
+
+```
+PIL decode OK: GIF (270, 480) frames 20 duration_ms 100 loop 0
+pixels differing from frame 0 (every 4th frame): [0, 33313, 55802, 56613, 37701]
+```
+
+So the file is a valid, looping, animated GIF; frames change over time. Exact palette and
+dithering of the reference app are not matched (UNVERIFIED).
+
+### Not run in session 2
+
+- Kotlin compile / Android app / instrumentation tests: still no JDK/SDK → BELUM DITES.
+  The new `Export GIF` button, `RustEngine.renderGif` and `EditorViewModel.exportGif` are
+  uncompiled code.
+- MP4 export, wgpu, TTF fonts, masks: not implemented.

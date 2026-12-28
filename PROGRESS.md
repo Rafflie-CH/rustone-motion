@@ -2,6 +2,24 @@
 
 Last updated: 2026-12-28 (session 1). Read this file first in every session.
 
+## Session 2 (2026-12-28, continuation)
+
+- Langkah 0 check: `GITHUB_TOKEN` / `GH_TOKEN` **not set** → `BLOCKED: GITHUB_TOKEN tidak ditemukan`.
+  No repo was created, nothing was pushed, CI was not run, no APK, no Release. Toolchain
+  unchanged: git, cargo, rustc present; java, javac, gradle, adb, apksigner, sdkmanager
+  missing.
+- Continued with the token-independent work (section 3 of the brief):
+  - 25 more CPU effect ids → **35 of 315** implemented (24 exact + 10 approximate + lift).
+    `effects::apply` now gets element-local time and duration (for `fade`).
+  - Animated GIF export (pure-Rust GIF89a + LZW): `gif.rs`, `render_gif`, JNI
+    `nativeRenderGif`, CLI `rusone gif`, Kotlin `Export GIF` button (uncompiled).
+  - `cargo test --workspace`: **83 passed, 0 failed** (53 core + 30 render).
+  - `rusone gif examples/demo.xml examples/demo.gif 10 270 480` → 71,626 bytes; Pillow
+    decoded it: 270x480, 20 frames, 100 ms/frame, infinite loop.
+- Progress from FITUR.md: **30/66 JALAN = 45.5%**.
+- Still BLOCKED: GitHub (token missing), APK build (no local JDK/SDK; CI not runnable
+  without push), reference APK download (403).
+
 ## Current stage
 
 Tahap 1 (Foundation) is partially done for the **engine**: repository code exists, Rust
@@ -21,7 +39,7 @@ Progress from FITUR.md: see the counter at the end of FITUR.md.
 | APK analysis | PARTIAL | Cloned two community repos with a decompiled APK tree (`reference/am-docs/decompiled_apk`: 348 xml + 369 webp assets; manifest + apktool.yml). | No direct APK signature/install test possible. |
 | Logo download | OK | `curl -o reference/logo.jpg` → http 200, 880,447 bytes, `file`: JPEG 2560x2560 | Used as visual reference only. |
 | Git | OK (local) | `git` 2.x present; local commits possible. No global git config existed. | |
-| GitHub authentication | BLOCKED | No `gh` CLI, no `~/.ssh`, no `gh_*`/`GITHUB_*` env vars in the sandbox. The PAT pasted in the chat is not used (rule: never put a key in a command/file/reply; it must be saved as a Freebuff project secret). | Waiting for `GITHUB_TOKEN` project secret. |
+| GitHub authentication | BLOCKED | Session 2 re-check: `GITHUB_TOKEN=MISSING`, `GH_TOKEN=MISSING`; signing secrets also missing. No `gh` CLI, no `~/.ssh`. The PAT pasted in the chat is not used (rule: never put a key in a command/file/reply; it must be saved as a Freebuff project secret). | Waiting for `GITHUB_TOKEN` project secret. |
 | Repository creation | BELUM | Needs GitHub auth. | |
 | Git push | BELUM | Needs GitHub auth. | |
 | GitHub Actions | BELUM DITES | Workflow written (`.github/workflows/android.yml`), never executed. | |

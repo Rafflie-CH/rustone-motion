@@ -56,6 +56,7 @@ object RustEngine {
     private external fun nativeRenderFrame(xml: String, timeMs: Float, width: Int, height: Int): ByteArray
     private external fun nativeRenderPng(xml: String, timeMs: Float, width: Int, height: Int): ByteArray
     private external fun nativeRenderReportJson(xml: String, timeMs: Float, width: Int, height: Int): String
+    private external fun nativeRenderGif(xml: String, fps: Float, width: Int, height: Int): ByteArray
 
     fun version(): String = nativeVersion()
 
@@ -78,6 +79,10 @@ object RustEngine {
 
     fun renderReport(xml: String, timeMs: Float, width: Int, height: Int): String =
         nativeRenderReportJson(xml, timeMs, width, height)
+
+    /** Render every frame at [fps] and return animated GIF89a bytes. */
+    fun renderGif(xml: String, fps: Float, width: Int, height: Int): ByteArray =
+        nativeRenderGif(xml, fps, width, height)
 
     /** Effect catalogue JSON: array of {id, category, tags, params:[{tag,id,default,min,max,type}]}. */
     fun catalogJson(): String = nativeCatalogJson()

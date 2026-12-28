@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.0 — 2026-12-28 (session 2, still no APK)
+
+### Added
+
+- 25 more CPU effect ids, total 35 of 315 (24 exact + 10 approximate + `lift`):
+  boxblur, boxblur2, fastboxblur, brightcont, unsharpmask, coloradj, hueshift, threshold,
+  fade, lumakey, chromakey, highlightshadow, wavewarp, swirl, zoomblur (exact);
+  colortemperature, colortune, colorbalance, colortint, colorize, palettemap, mirror,
+  tile, findedges (approximate, formula UNVERIFIED). Parameter ids, types and defaults
+  come from the embedded reference catalogue.
+- `effects::apply` now receives the element-local time and duration (used by `fade`).
+- Animated GIF export: `rusone-render/src/gif.rs` (GIF89a, LZW, 216-colour cube,
+  transparency, disposal 2, infinite loop), `render_gif`, JNI `nativeRenderGif`,
+  CLI `rusone gif`, Android `Export GIF` button (untested UI code).
+- Tests: 83 Rust tests (53 core + 30 render), up from 74.
+- Verified GIF output with Pillow: `examples/demo.gif` 270x480, 20 frames, 100 ms, loop 0.
+
+### Blocked
+
+- `GITHUB_TOKEN` is not set in the environment → repo, push, CI, APK and Release remain
+  blocked (reported in PROGRESS.md).
+
 ## 0.1.0 — 2026-12-28 (work in progress, no APK yet)
 
 ### Added

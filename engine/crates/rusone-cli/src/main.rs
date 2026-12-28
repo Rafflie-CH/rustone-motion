@@ -3,12 +3,13 @@
 //!   rusone info <scene.xml>
 //!   rusone roundtrip <in.xml> <out.xml>
 //!   rusone render <scene.xml> <time_ms> <out.png> [width height]
+//!   rusone gif <scene.xml> <out.gif> <fps> [width height]
 //!   rusone catalog
 
 use std::process::ExitCode;
 
 fn usage() -> ExitCode {
-    eprintln!("usage:\n  rusone info <scene.xml>\n  rusone roundtrip <in.xml> <out.xml>\n  rusone render <scene.xml> <time_ms> <out.png> [width height]\n  rusone catalog");
+    eprintln!("usage:\n  rusone info <scene.xml>\n  rusone roundtrip <in.xml> <out.xml>\n  rusone render <scene.xml> <time_ms> <out.png> [width height]\n  rusone gif <scene.xml> <out.gif> <fps> [width height]\n  rusone catalog");
     ExitCode::from(2)
 }
 
@@ -44,6 +45,19 @@ fn main() -> ExitCode {
             println!(
                 "wrote {} ({} bytes, {}x{}) rendered_elements={} unimplemented={:?} approximate={:?} warnings={:?}",
                 args[3], png.len(), w, h, report.rendered_elements, report.unimplemented_effects, report.approximate_effects, report.warnings
+            );
+            Ok(())
+        })(),
+        "gif" => (|| {
+            let scene = rusone_core::load_project_file(std::path::Path::new(&args[1]))?;
+            let fps: f32 = args[3].parse().map_err(|_| "fps must be a number".to_string())?;
+            let w: u32 = args.get(4).and_then(|v| v.parse().ok()).unwrap_or(scene.export_width.max(1) as u32);
+            let h: u32 = args.get(5).and_then(|v| v.parse().ok()).unwrap_or(scene.export_height.max(1) as u32);
+            let (gif, report) = rusone_render::render_gif(&scene, fps, w, h)?;
+            std::fs::write(&args[2], &gif).map_err(|e| e.to_string())?;
+            println!(
+                "wrote {} ({} bytes, {}x{}, {} fps) rendered_elements={} unimplemented={:?} approximate={:?} warnings={:?}",
+                args[2], gif.len(), w, h, fps, report.rendered_elements, report.unimplemented_effects, report.approximate_effects, report.warnings
             );
             Ok(())
         })(),

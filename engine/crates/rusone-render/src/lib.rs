@@ -10,6 +10,7 @@
 
 pub mod effects;
 pub mod font;
+pub mod gif;
 pub mod shapes;
 
 use effects::Outcome;
@@ -451,7 +452,7 @@ pub fn render_frame(scene: &Scene, time_ms: f32, out_w: u32, out_h: u32) -> Fram
 
         for fx in visible_effects.iter().skip(fx_iter_start) {
             let params = rusone_core::eval::eval_effect_params(fx, lt);
-            match effects::apply(&fx.id, &params, &mut layer, out_w, time_ms) {
+            match effects::apply(&fx.id, &params, &mut layer, out_w, time_ms, lt, (el.end_time - el.start_time).max(1.0)) {
                 Outcome::Applied => {}
                 Outcome::Approximate => {
                     if !report.approximate_effects.contains(&fx.id) {
@@ -486,6 +487,18 @@ pub fn render_all_frames(scene: &Scene, fps: f32, out_w: u32, out_h: u32) -> Vec
         .into_iter()
         .map(|t| (t, render_frame(scene, t, out_w, out_h)))
         .collect()
+}
+
+/// Render every frame at `fps` and encode the result as an animated GIF89a.
+pub fn render_gif(scene: &Scene, fps: f32, out_w: u32, out_h: u32) -> Result<(Vec<u8>, RenderReport), String> {
+    let frames = render_all_frames(scene, fps, out_w, out_h);
+    if frames.is_empty() {
+        return Err("gif export: the scene produces no frames".to_string());
+    }
+    let report = frames[0].1.report.clone();
+    let only: Vec<Frame> = frames.into_iter().map(|(_, f)| f).collect();
+    let bytes = gif::encode_gif(&only, fps)?;
+    Ok((bytes, report))
 }
 
 /// Preview helper: evaluate a transform at time without rasterising.
@@ -694,6 +707,81 @@ mod tests {
         let reader = dec.read_info().unwrap();
         assert_eq!((reader.info().width, reader.info().height), (64, 48));
         assert_eq!(report.rendered_elements, 1);
+    }
+
+    #[test]
+    fn fade_effect_uses_element_local_time() {
+        let mut s = red_rect_scene();
+        s.element_mut(1).unwrap().effects.push(
+            EffectInstance::new("com.alightcreative.effects.fade")
+                .with("inTime", PropType::Float, Value::Float(0.5))
+                .with("outTime", PropType::Float, Value::Float(0.0)),
+        );
+        // Duration is 1000 ms, inTime 0.5 s: at t=0 alpha is 0, at t=250 ms alpha is 0.5,
+        // at t=500 ms alpha is 1.
+        let f0 = render_frame(&s, 0.0, 100, 100);
+        let f250 = render_frame(&s, 250.0, 100, 100);
+        let f500 = render_frame(&s, 500.0, 100, 100);
+        assert_eq!(pixel(&f0, 50, 50), [0, 0, 0, 255], "fade in starts invisible");
+        assert_eq!(pixel(&f250, 50, 50), [128, 0, 0, 255], "half faded red over black");
+        assert_eq!(pixel(&f500, 50, 50), [255, 0, 0, 255], "fully visible");
+        assert!(f500.report.unimplemented_effects.is_empty());
+        assert!(f500.report.approximate_effects.is_empty());
+    }
+
+    #[test]
+    fn hueshift_effect_rotates_hue_reported_as_applied() {
+        let mut s = red_rect_scene();
+        s.element_mut(1).unwrap().effects.push(
+            EffectInstance::new("com.alightcreative.effects.hueshift")
+                .with("hue", PropType::Float, Value::Float(1200.0)),
+        );
+        let f = render_frame(&s, 0.0, 100, 100);
+        let p = pixel(&f, 50, 50);
+        assert_eq!(p[0], 0, "red channel rotated away: {p:?}");
+        assert!(p[1] > 250, "120 deg from red is green: {p:?}");
+        assert!(f.report.unimplemented_effects.is_empty() && f.report.approximate_effects.is_empty());
+    }
+
+    #[test]
+    fn gif_export_produces_animated_gif() {
+        let s = red_rect_scene();
+        let (gif, report) = render_gif(&s, 10.0, 32, 32).unwrap();
+        assert_eq!(&gif[..6], b"GIF89a");
+        assert_eq!(*gif.last().unwrap(), 0x3B);
+        assert_eq!(u16::from_le_bytes([gif[6], gif[7]]), 32);
+        assert_eq!(report.rendered_elements, 1);
+        // 1000 ms at 10 fps -> 10 image descriptors (0x2C) at top level.
+        let mut i = 13 + 768;
+        let mut images = 0;
+        while i < gif.len() {
+            match gif[i] {
+                0x21 => {
+                    i += 2;
+                    loop {
+                        let n = gif[i] as usize;
+                        i += 1 + n;
+                        if n == 0 {
+                            break;
+                        }
+                    }
+                }
+                0x2C => {
+                    images += 1;
+                    i += 11;
+                    loop {
+                        let n = gif[i] as usize;
+                        i += 1 + n;
+                        if n == 0 {
+                            break;
+                        }
+                    }
+                }
+                0x3B => break,
+                other => panic!("unexpected GIF block 0x{other:02X}"),
+            }
+        }
+        assert_eq!(images, 10);
     }
 
     #[test]

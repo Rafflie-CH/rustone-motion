@@ -108,6 +108,23 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun exportGif(dir: File, fps: Float): File? {
+        val s = _state.value
+        val summary = s.summary ?: return null
+        return try {
+            val bytes = RustEngine.renderGif(s.xml, fps, summary.exportWidth, summary.exportHeight)
+            if (!dir.exists()) dir.mkdirs()
+            val name = (summary.title.ifBlank { "export" }) + ".gif"
+            val out = File(dir, name.replace(Regex("[^A-Za-z0-9_.-]"), "_"))
+            out.writeBytes(bytes)
+            _state.value = s.copy(message = "Exported ${out.name} (${bytes.size} bytes, $fps fps)", error = null)
+            out
+        } catch (e: RuntimeException) {
+            _state.value = s.copy(error = "gif export failed: ${e.message}")
+            null
+        }
+    }
+
     fun clearMessage() {
         _state.value = _state.value.copy(message = null, error = null)
     }

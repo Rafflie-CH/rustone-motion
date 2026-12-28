@@ -47,7 +47,7 @@ Motion maps onto it.
 | Inspector | transform, fill, stroke, blending, timing | Inspector tab: rename, X/Y sliders, opacity, scale, rotation, keyframe position/opacity at playhead, delete keyframe, start/end ms, blend mode presets | BELUM DITES |
 | Graph editor | curve editing per keyframe | not built | BELUM |
 | Effect browser | categorised, searchable list, parameter controls, enable/disable | Effects tab: current effects with up to 6 parameters each (text value + Set + KF), search over the 315-effect catalogue, Add/Remove | BELUM DITES |
-| Export dialog | format, resolution, frame rate, quality | PNG export at export size; format/fps/quality dialog not built | SEBAGIAN (engine PNG ready) |
+| Export dialog | format, resolution, frame rate, quality | PNG export at export size + animated GIF export at the project fps; format/fps/quality dialog and MP4 not built | SEBAGIAN (engine PNG + GIF ready) |
 | Settings | app settings | not built | BELUM |
 
 ## Branding
