@@ -314,6 +314,30 @@ Run 52332179005 (push of commit a84e01a, code only): **success** — job 1618538
 10,170,886 B. This run compiles the new Kotlin (`Mp4Exporter.kt`, Graph tab, Inspector
 controls); the Rust test log artifact is `rust-tests-log` 2,462 B.
 
+### Release v0.2.0 (tag on commit 2ed5ebc: docs + versionCode 2 / versionName 0.2.0)
+
+- Runs: 52334375403 (tag `v0.2.0`) **success**, jobs 161861316064 (`Rust engine tests`) and
+  161861592181 (`Build and sign APK`); 52334374473 (push `main`) **success**.
+- Release: https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.2.0
+  assets `app-debug.apk` (13,100,140 B) and `apk.sha256`.
+- Downloaded the release APK and checked it:
+  ```
+  sha256sum app-debug.apk   6f5c47218224c626ecfb65ecbebd1cdaa3396e1b580117896124de205694e03c
+  apk.sha256 (asset)        same value
+  apksigner.log (CI artifact):
+    Verifies; v2 scheme true; v1/v3 false; 1 signer
+    certificate DN: C=US, O=Android, CN=Android Debug
+    certificate SHA-256: d72d2fe03967f6026c1c46c62bb275539d1d3f09c53c45d871d806a4ec2b9db9
+  classes.dex … classes6.dex, resources.arsc, AndroidManifest.xml present
+  lib/arm64-v8a/librusone_jni.so    1,461,968 B  max p_align 16384 (64-bit)
+  lib/armeabi-v7a/librusone_jni.so  1,154,940 B  max p_align 4096 (32-bit)
+  lib/x86_64/librusone_jni.so       1,590,728 B  max p_align 16384 (64-bit)
+  rust-tests-log (CI artifact): 55 passed (core), 34 passed (render), 0 failed
+  ```
+- Still **debug-signed**: `RUSONE_*` signing secrets are missing, so this is not a
+  release-key signed APK. Version name `0.2.0` comes from `app/build.gradle.kts` at commit
+  2ed5ebc (not extracted from the binary).
+
 ### Not run
 
 - MP4 export (`Mp4Exporter.kt`): never executed → row 49 BELUM DITES. No output file,

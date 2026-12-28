@@ -94,6 +94,7 @@ app). When the APK is available, this section must be filled from real captures.
 | Instrumentation tests | pass | not written | ❌ | BELUM |
 | Session 4 build (masks/speed/graph/MP4 code) | APK built | run 52332179005 success (commit a84e01a), artifact `rusone-motion-apk` 10,170,886 B; Rust tests 89 in CI | ✅ | JALAN (compiles; features not run) |
 | On-device MP4 export / Graph tab / MP4 playback | works on device | not run (no emulator/adb) | ❌ | BELUM DITES |
+| Release v0.2.0 (tag, commit 2ed5ebc) | APK released | run 52334375403 success; https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.2.0 ; `app-debug.apk` 13,100,140 B, SHA-256 `6f5c47218224c626ecfb65ecbebd1cdaa3396e1b580117896124de205694e03c` (matches asset `apk.sha256`); `apksigner` Verifies, v2 true, cert CN=Android Debug; 3 ABIs, 64-bit p_align 16384 | ✅ | JALAN (debug-signed APK, not run on device) |
 
 ## CI runs
 
@@ -103,3 +104,5 @@ app). When the APK is available, this section must be filled from real captures.
 | [52308507366](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52308507366) | 54eac85 | push | success (rust-tests + build-apk with debug-signed APK, apksigner, sha256, artifact) |
 | [52309414449](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52309414449) | 54eac85 | tag v0.1.0 | success; Release v0.1.0 published |
 | [52332179005](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52332179005) | a84e01a | push | success: jobs 161853807436 (`Rust engine tests`) and 161854093589 (`Build and sign APK`); artifact 10,170,886 B |
+| [52334374473](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52334374473) | 2ed5ebc | push main | success (docs + version 0.2.0) |
+| [52334375403](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52334375403) | 2ed5ebc | tag v0.2.0 | success; Release v0.2.0 published |

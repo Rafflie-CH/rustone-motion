@@ -32,6 +32,12 @@ Last updated: 2026-12-28 (session 4). Read this file first in every session.
   161853807436 (`Rust engine tests`) and 161854093589 (`Build and sign APK`); artifact
   `rusone-motion-apk` 10,170,886 B. This proves the new Kotlin compiles into the APK;
   it does NOT prove MP4 export works (never executed).
+- Docs + version commit 2ed5ebc → runs 52334374473 (push main) and 52334375403 (tag v0.2.0)
+  both **success**. Release https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.2.0
+  with `app-debug.apk` 13,100,140 B, SHA-256
+  `6f5c47218224c626ecfb65ecbebd1cdaa3396e1b580117896124de205694e03c`; `apksigner`
+  (CI artifact): Verifies, v2 true, cert CN=Android Debug; 3 ABIs (64-bit `p_align` 16384);
+  CI rust-tests-log: 55 + 34 passed. Still debug-signed (no `RUSONE_*` secrets).
 - FITUR.md counter: JALAN 33, SEBAGIAN 16, BELUM DITES 11, BELUM 5, BLOCKED 1 →
   **33/66 = 50.0% JALAN**.
 - Still open: signing keystore secrets; device/emulator run (rows 49, 53–62); reference APK

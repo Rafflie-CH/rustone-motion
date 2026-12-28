@@ -57,7 +57,8 @@ CI (`.github/workflows/android.yml`) does exactly this, verifies the APK signatu
 - Release v0.1.0: https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.1.0
   (`app-debug.apk`, 12,982,384 B, SHA-256 `889031526621303188e113125fd1c7a6b40183be532fe451effd0e6e66e87a62`)
 - Release v0.2.0: https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.2.0
-  (debug-signed `app-debug.apk`; see TEST_REPORT.md §8 for the exact size and SHA-256)
+  (`app-debug.apk`, 13,100,140 B, SHA-256 `6f5c47218224c626ecfb65ecbebd1cdaa3396e1b580117896124de205694e03c`,
+  debug-signed)
 - CI: `.github/workflows/android.yml` runs Rust tests, cargo-ndk, Gradle, `apksigner`,
   SHA-256, artifact upload and Release on `v*` tags. Latest green run before this doc
   commit: https://github.com/Rafflie-CH/rustone-motion/actions/runs/52332179005

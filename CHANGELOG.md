@@ -20,6 +20,11 @@
   toggles, more blend-mode buttons (`mask`, `clipping-mask`, `exclude`, `difference`,
   `hardlight`, `softlight`).
 - Tests: 89 Rust tests (55 core + 34 render), up from 83.
+- Release v0.2.0: https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.2.0 —
+  `app-debug.apk` 13,100,140 B, SHA-256
+  `6f5c47218224c626ecfb65ecbebd1cdaa3396e1b580117896124de205694e03c`, `apksigner`
+  Verifies (v2 true, cert CN=Android Debug), 3 ABIs (64-bit `p_align` 16384).
+  Built by CI run 52334375403 (tag on commit 2ed5ebc).
 
 ### Changed
 
