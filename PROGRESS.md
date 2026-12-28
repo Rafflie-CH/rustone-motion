@@ -37,7 +37,14 @@ Last updated: 2026-12-28 (session 5). Read this file first in every session.
 - Checks: corpus 19/19 parses; CLI roundtrip 3970 B, PNG 34,477 B, GIF 66,371 B.
 - FITUR.md counter: JALAN 37, SEBAGIAN 13, BELUM DITES 11, BELUM 4, BLOCKED 1 →
   **37/66 = 56.1% JALAN** (engine-level features count; Android UI rows remain BELUM DITES).
-- Version bumped to 0.3.0 (versionCode 3).
+- Version bumped to 0.3.0 (versionCode 3). Commit `5fef36a` pushed to `main` (run
+  52354537477 success) and tagged `v0.3.0` (run 52354569333 success). Release
+  https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.3.0 : `app-debug.apk`
+  15,749,280 B, SHA-256 `e1b46d4d0e8fdf07f7e069c187ecb3ee25d1b3c34387cc6d760dd4d3dd9f33c4`
+  (matches `apk.sha256`); `apksigner` Verifies, v2 true, cert CN=Android Debug (SHA-256
+  `b3dbd72e9064311a8c6514ccfc7d39e50a2b40f2b23914adbecd064e047176cd`); 3 ABIs, all
+  `librusone_jni.so` data offsets 16 KB aligned; classes.dex…classes6.dex. Still
+  debug-signed (no `RUSONE_*` secrets) and never run on a device.
 - Still open: wgpu (46), video/audio import & audio track (51, 52, 49 audio), 257 effects,
   HSL blend-mode exact formulas, effect-mask formula verification, JPEG/media fill modes,
   Android device run (49, 53–62), release keystore signing, reference APK import (8).

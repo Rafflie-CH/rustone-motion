@@ -100,6 +100,7 @@ app). When the APK is available, this section must be filled from real captures.
 | Session 4 build (masks/speed/graph/MP4 code) | APK built | run 52332179005 success (commit a84e01a), artifact `rusone-motion-apk` 10,170,886 B; Rust tests 89 in CI | ✅ | JALAN (compiles; features not run) |
 | On-device MP4 export / Graph tab / MP4 playback | works on device | not run (no emulator/adb) | ❌ | BELUM DITES |
 | Release v0.2.0 (tag, commit 2ed5ebc) | APK released | run 52334375403 success; https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.2.0 ; `app-debug.apk` 13,100,140 B, SHA-256 `6f5c47218224c626ecfb65ecbebd1cdaa3396e1b580117896124de205694e03c` (matches asset `apk.sha256`); `apksigner` Verifies, v2 true, cert CN=Android Debug; 3 ABIs, 64-bit p_align 16384 | ✅ | JALAN (debug-signed APK, not run on device) |
+| Release v0.3.0 (tag, commit 5fef36a) | APK released + new Kotlin compiles | runs 52354569333 (tag) and 52354537477 (main) success; https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.3.0 ; `app-debug.apk` 15,749,280 B, SHA-256 `e1b46d4d0e8fdf07f7e069c187ecb3ee25d1b3c34387cc6d760dd4d3dd9f33c4` (matches asset `apk.sha256`); `apksigner` Verifies, v2 true, cert CN=Android Debug (SHA-256 `b3dbd72e…`); 3 ABIs, all `librusone_jni.so` data offsets 16 KB aligned; classes.dex…classes6.dex | ✅ | JALAN (debug-signed APK, not run on device) |
 
 ## CI runs
 
@@ -111,3 +112,5 @@ app). When the APK is available, this section must be filled from real captures.
 | [52332179005](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52332179005) | a84e01a | push | success: jobs 161853807436 (`Rust engine tests`) and 161854093589 (`Build and sign APK`); artifact 10,170,886 B |
 | [52334374473](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52334374473) | 2ed5ebc | push main | success (docs + version 0.2.0) |
 | [52334375403](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52334375403) | 2ed5ebc | tag v0.2.0 | success; Release v0.2.0 published |
+| [52354537477](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52354537477) | 5fef36a | push main | success (session 5 engine + Kotlin, 98 Rust tests in CI) |
+| [52354569333](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52354569333) | 5fef36a | tag v0.3.0 | success; Release v0.3.0 published (artifact 11,599,675 B, apksigner Verifies v2 true) |

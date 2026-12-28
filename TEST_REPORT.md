@@ -403,4 +403,25 @@ text layers now render with the TrueType font (Lato) instead of 5x7 bitmap recta
 - Android app: Kotlin changes (pinch/pan preview, timeline drag, parent picker, shape
   sliders) were not compiled here (no JDK/SDK). They are compiled by CI; UI still never run.
 - wgpu, video decode, audio decode/playback/audio-track MP4, remaining 257 effects.
-- Release APK for v0.3.0: see the CI run/release section added after the push.
+
+### CI and Release v0.3.0 (commit 5fef36a, tag v0.3.0)
+
+- Push run 52354537477 (`main`, 5fef36a): **success**; tag run 52354569333 (`v0.3.0`,
+  5fef36a): **success**. Both jobs passed, so the new Kotlin (pinch/pan preview, timeline
+  drag, parent picker, shape sliders) compiles, and `ab_glyph` builds for all 3 ABIs.
+- Release: https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.3.0 (published
+  2026-12-28T18:10:21Z), assets `app-debug.apk` (15,749,280 B) and `apk.sha256`.
+- Downloaded the release APK and verified:
+  ```
+  sha256sum app-debug.apk   e1b46d4d0e8fdf07f7e069c187ecb3ee25d1b3c34387cc6d760dd4d3dd9f33c4
+  apk.sha256 (asset)        same value
+  apksigner.log (CI artifact): Verifies; v2 scheme true; v1/v3 false; 1 signer
+    certificate DN: C=US, O=Android, CN=Android Debug
+    certificate SHA-256: b3dbd72e9064311a8c6514ccfc7d39e50a2b40f2b23914adbecd064e047176cd
+  classes.dex … classes6.dex present
+  lib/arm64-v8a/librusone_jni.so    2,337,616 B  data offset % 16384 = 0
+  lib/armeabi-v7a/librusone_jni.so  2,006,212 B  data offset % 16384 = 0
+  lib/x86_64/librusone_jni.so       2,503,168 B  data offset % 16384 = 0
+  artifacts: rusone-motion-apk 11,599,675 B; rust-tests-log 2,325 B
+  ```
+- Still **debug-signed** (`RUSONE_*` secrets missing), not installed/run on a device.
