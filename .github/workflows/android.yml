@@ -32,7 +32,7 @@ jobs:
     needs: rust-tests
     runs-on: ubuntu-latest
     env:
-      RUSONE_KEYSTORE_FILE: ${{ secrets.RUSONE_KEYSTORE_FILE && '/tmp/release.keystore' || '' }}
+      RUSONE_KEYSTORE_FILE: ${{ secrets.RUSONE_KEYSTORE_BASE64 != '' && '/tmp/release.keystore' || '' }}
       RUSONE_KEYSTORE_PASSWORD: ${{ secrets.RUSONE_KEYSTORE_PASSWORD }}
       RUSONE_KEY_ALIAS: ${{ secrets.RUSONE_KEY_ALIAS }}
       RUSONE_KEY_PASSWORD: ${{ secrets.RUSONE_KEY_PASSWORD }}
@@ -77,13 +77,18 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Assemble release APK
+      - name: Assemble signed release APK (when keystore secret is configured)
+        if: ${{ env.RUSONE_KEYSTORE_FILE != '' }}
         run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Assemble debug APK (debug-key signed fallback when no release keystore)
+        if: ${{ env.RUSONE_KEYSTORE_FILE == '' }}
+        run: gradle assembleDebug --no-daemon --stacktrace
 
       - name: Verify APK signature
         run: |
           set -e
-          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -n1)
+          APK=$(find app/build/outputs/apk -name '*.apk' | head -n1)
           echo "APK=$APK" >> "$GITHUB_ENV"
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)
           "$BT/apksigner" verify --verbose --print-certs "$APK" | tee apksigner.log
@@ -94,7 +99,7 @@ jobs:
         with:
           name: rusone-motion-apk
           path: |
-            app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/**/*.apk
             apk.sha256
             apksigner.log
 
@@ -103,5 +108,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/**/*.apk
             apk.sha256
