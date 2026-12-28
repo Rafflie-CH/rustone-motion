@@ -210,3 +210,48 @@ dithering of the reference app are not matched (UNVERIFIED).
   The new `Export GIF` button, `RustEngine.renderGif` and `EditorViewModel.exportGif` are
   uncompiled code.
 - MP4 export, wgpu, TTF fonts, masks: not implemented.
+
+## 7. CI build, APK and Release (session 3, 2026-12-28)
+
+`GITHUB_TOKEN` project secret was found in the environment (auth `/user` → 200, login
+`Rafflie-CH`, scopes `repo, workflow, write:packages`). Signing secrets (`RUSONE_*`) are
+still missing. Repository: https://github.com/Rafflie-CH/rustone-motion (public).
+
+### Runs
+
+| Run | Commit | Event | Result |
+|---|---|---|---|
+| 52308006019 | 52891a0 | push | failure — `Rust engine tests` success (83 tests); `Build and sign APK` failed at step 8: `error: Failed to load Cargo.toml in current directory. ... could not find Cargo.toml in /home/runner/work/rustone-motion/rustone-motion` |
+| 52308507366 | 54eac85 | push | **success** — both jobs |
+| 52309414449 | 54eac85 (tag v0.1.0) | tag | **success** — Release v0.1.0 published |
+
+Fix for the failure: cargo-ndk step now runs with `working-directory: engine` (the Cargo
+workspace lives in `engine/`, not at repo root).
+
+### APK verification (artifact of run 52308507366, downloaded with the GitHub API)
+
+```
+app-debug.apk                         12,982,384 bytes
+sha256sum                             889031526621303188e113125fd1c7a6b40183be532fe451effd0e6e66e87a62
+apk.sha256 (from CI)                  same value
+apksigner verify --verbose --print-certs:
+  Verifies
+  Verified using v2 scheme (APK Signature Scheme v2): true
+  Number of signers: 1
+  V2 Signer: certificate DN: C=US, O=Android, CN=Android Debug
+lib/arm64-v8a/librusone_jni.so        1,433,080 B   max p_align 16384
+lib/armeabi-v7a/librusone_jni.so      1,132,988 B   max p_align 4096 (32-bit)
+lib/x86_64/librusone_jni.so           1,554,896 B   max p_align 16384
+classes.dex, resources.arsc, AndroidManifest.xml present
+```
+
+Release: https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.1.0
+(`app-debug.apk`, `apk.sha256`).
+
+### Not run / limits
+
+- APK is **debug-signed** (`assembleDebug` fallback). No `RUSONE_*` signing secrets exist,
+  so the release keystore path (`assembleRelease` with release signingConfig) is untested.
+- APK was **not installed or launched** on a device/emulator (no adb/emulator here).
+  Rows 53–62 in FITUR.md stay BELUM DITES.
+- Kotlin unit tests and instrumentation tests do not exist yet.

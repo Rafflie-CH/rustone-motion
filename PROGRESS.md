@@ -2,6 +2,33 @@
 
 Last updated: 2026-12-28 (session 1). Read this file first in every session.
 
+## Session 3 (2026-12-28, continuation) — GitHub unblocked
+
+- Langkah 0 re-check: `GITHUB_TOKEN` **SET** (40 chars, Freebuff project secret).
+  `GET /user` → 200, login `Rafflie-CH`, scopes `repo, workflow, write:packages`.
+  Signing secrets `RUSONE_KEYSTORE_BASE64`, `RUSONE_KEYSTORE_PASSWORD`, `RUSONE_KEY_ALIAS`,
+  `RUSONE_KEY_PASSWORD` → MISSING. `GH_TOKEN` → MISSING.
+- Security: `AGENTS.md` contained the token pasted in the chat in commit 1949851.
+  Redacted the file and rewrote history (`git filter-branch`); `git log --all -S 'ghp_'`
+  is now empty. Nothing with the token was pushed.
+- Created public repo https://github.com/Rafflie-CH/rustone-motion (HTTP 201).
+  Pushed 4 commits to `main` (first push failed nothing; token passed only through an
+  env-reading credential helper, never in a URL or file).
+- CI run 52308006019: rust-tests passed, build-apk failed (`cargo-ndk`: no Cargo.toml at
+  repo root). Fix: `working-directory: engine` for the cargo-ndk step. Also changed the
+  workflow so that, without `RUSONE_KEYSTORE_BASE64`, it builds the debug APK (debug-key
+  signed) instead of an unsigned release APK that would fail `apksigner verify`.
+- CI run 52308507366: **success** (both jobs). Tag `v0.1.0` → run 52309414449 success →
+  Release https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.1.0
+  with `app-debug.apk` (12,982,384 B) and `apk.sha256`.
+- APK checks: `apksigner verify` → Verifies, v2 true, cert CN=Android Debug;
+  SHA-256 `889031526621303188e113125fd1c7a6b40183be532fe451effd0e6e66e87a62` (matches
+  recomputed hash); ABIs arm64-v8a, armeabi-v7a, x86_64; 64-bit `.so` p_align 16384.
+- FITUR.md counter: JALAN 31, SEBAGIAN 16, BELUM DITES 10, BELUM 8, BLOCKED 1 → **31/66 = 47.0% JALAN**.
+  Row 65 CI → JALAN; row 66 APK/Release → SEBAGIAN (debug-signed only, not run on device).
+- Still open: signing keystore secrets; install/launch on device or emulator (rows 53–62);
+  reference APK download (row 8, 403); wgpu, MP4/MediaCodec, masks, graph editor, TTF, 280 effects.
+
 ## Session 2 (2026-12-28, continuation)
 
 - Langkah 0 check: `GITHUB_TOKEN` / `GH_TOKEN` **not set** → `BLOCKED: GITHUB_TOKEN tidak ditemukan`.

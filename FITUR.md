@@ -106,8 +106,9 @@ marked `UNVERIFIED`.
 
 ## 9. Android app (Kotlin + Compose)
 
-All rows are **BELUM DITES**: code exists in `app/`, never compiled or run (no JDK/SDK
-here; CI not yet run).
+All rows stay **BELUM DITES**: code exists in `app/`, and since session 3 CI compiles it
+successfully into a signed APK (`app-debug.apk`, classes.dex + resources + 3 ABIs present),
+but the app has never been installed or run on a device/emulator, so no behaviour is verified.
 
 | # | Feature | Status | Implementation | Evidence | Notes |
 |---|---------|--------|----------------|----------|-------|
@@ -133,18 +134,21 @@ here; CI not yet run).
 
 | # | Feature | Status | Evidence | Notes |
 |---|---------|--------|----------|-------|
-| 65 | CI workflow (Rust tests, cargo-ndk, Gradle, apksigner, sha256, artifact, release) | BELUM DITES | `.github/workflows/android.yml` | Never executed |
-| 66 | APK build + signing + Release | BLOCKED | — | Needs Android toolchain (CI) + GitHub auth + signing secrets |
+| 65 | CI workflow (Rust tests, cargo-ndk, Gradle, apksigner, sha256, artifact, release) | JALAN | `.github/workflows/android.yml` | Run 52308507366 (push 54eac85) success: job `Rust engine tests` ok, job `Build and sign APK` ok; run 52309414449 (tag v0.1.0) success and published Release v0.1.0 | First run 52308006019 failed at cargo-ndk (`could not find Cargo.toml` at repo root) → fixed with `working-directory: engine`; see TEST_REPORT.md §7 |
+| 66 | APK build + signing + Release | SEBAGIAN | CI build-apk job; Release `v0.1.0` | `app-debug.apk` 12,982,384 B, SHA-256 `889031526621303188e113125fd1c7a6b40183be532fe451effd0e6e66e87a62`; `apksigner verify` → Verifies, v2 true, cert CN=Android Debug; 3 ABIs (arm64-v8a, armeabi-v7a, x86_64), 64-bit `.so` p_align 16384 | Signed with the debug key because release keystore secrets (`RUSONE_KEYSTORE_BASE64`, `RUSONE_KEYSTORE_PASSWORD`, `RUSONE_KEY_ALIAS`, `RUSONE_KEY_PASSWORD`) are not configured. APK not installed/launched on any device yet |
 
 ## Counter
 
 Total tracked rows: 66.
-- **JALAN: 30** — rows 1, 2, 3, 4, 5, 6, 7, 9, 16, 17, 19, 20, 21, 22, 24, 27, 28, 29, 30, 31, 35, 37, 38, 41, 42, 43, 45, 47, 48, 50
-- **SEBAGIAN: 15** — rows 10, 11, 12, 13, 14, 15, 18, 23, 26, 32, 33, 36, 40, 44, 63
-- **BELUM DITES: 11** — rows 53–62 (Android UI/app rows), 65 (CI workflow)
+- **JALAN: 31** — rows 1, 2, 3, 4, 5, 6, 7, 9, 16, 17, 19, 20, 21, 22, 24, 27, 28, 29, 30, 31, 35, 37, 38, 41, 42, 43, 45, 47, 48, 50, 65
+- **SEBAGIAN: 16** — rows 10, 11, 12, 13, 14, 15, 18, 23, 26, 32, 33, 36, 40, 44, 63, 66
+- **BELUM DITES: 10** — rows 53–62 (Android UI/app rows: compiled into APK, never run on a device)
 - **BELUM: 8** — rows 25, 34, 39, 46, 49, 51, 52, 64
-- **BLOCKED: 2** — rows 8, 66
+- **BLOCKED: 1** — row 8
 
-30 + 15 + 11 + 8 + 2 = 66. Progress: **30/66 = 45.5% JALAN** (engine-level features count
-as JALAN only where a passing test or CLI run exists; all Android UI rows are BELUM DITES
-until the app is actually built and run). Session 2: GIF export row 50 moved BELUM → JALAN (engine).
+31 + 16 + 10 + 8 + 1 = 66. Progress: **31/66 = 47.0% JALAN** (engine-level features count
+as JALAN only where a passing test or CLI run exists; Android UI rows are BELUM DITES
+until the app is actually run on a device). Session 2: GIF export row 50 moved BELUM →
+JALAN (engine). Session 3: row 65 moved BELUM DITES → JALAN (CI run 52308507366 success);
+row 66 moved BLOCKED → SEBAGIAN (APK built, debug-signed, verified and released as v0.1.0;
+release-key signing and on-device run still missing).

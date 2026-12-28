@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.0 (APK v0.1.0) — 2026-12-28 (session 3)
+
+### Added
+
+- Public repository https://github.com/Rafflie-CH/rustone-motion (branch `main`).
+- First successful CI build (run 52308507366): Rust tests + cargo-ndk for arm64-v8a,
+  armeabi-v7a, x86_64 + Gradle `assembleDebug` + `apksigner verify` + SHA-256 + artifact.
+- Release v0.1.0 with `app-debug.apk` (12,982,384 B, SHA-256
+  `889031526621303188e113125fd1c7a6b40183be532fe451effd0e6e66e87a62`) and `apk.sha256`.
+
+### Changed
+
+- CI: keystore check now uses `secrets.RUSONE_KEYSTORE_BASE64`; when no release keystore
+  is configured, the workflow builds the debug APK (signed with the Android debug key)
+  instead of failing on an unsigned release APK.
+- CI: cargo-ndk step runs inside `engine/` (`working-directory: engine`).
+- `AGENTS.md`: pasted token redacted; history rewritten so no commit contains it.
+
+### Notes
+
+- APK is debug-signed. Release-key signing needs the `RUSONE_*` secrets.
+- APK not installed/launched on a device or emulator yet.
+
 ## 0.2.0 — 2026-12-28 (session 2, still no APK)
 
 ### Added

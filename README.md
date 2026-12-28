@@ -28,7 +28,7 @@ docs/                       Reference sources and notes
 ## Local checks
 
 ```bash
-# Rust engine tests (74 tests: 53 core + 21 render)
+# Rust engine tests (83 tests: 53 core + 30 render)
 cargo test --workspace --manifest-path engine/Cargo.toml
 
 # CLI end to end: inspect, round-trip and render the demo project
@@ -51,15 +51,26 @@ gradle assembleRelease
 CI (`.github/workflows/android.yml`) does exactly this, verifies the APK signature with
 `apksigner`, records the SHA-256 and publishes a GitHub Release for `v*` tags.
 
+## Download / repository
+
+- Repository: https://github.com/Rafflie-CH/rustone-motion (branch `main`)
+- Release v0.1.0: https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.1.0
+  (`app-debug.apk`, 12,982,384 B, SHA-256 `889031526621303188e113125fd1c7a6b40183be532fe451effd0e6e66e87a62`)
+- CI: `.github/workflows/android.yml` runs Rust tests, cargo-ndk, Gradle, `apksigner`,
+  SHA-256, artifact upload and Release on `v*` tags. Latest green run before this doc
+  commit: https://github.com/Rafflie-CH/rustone-motion/actions/runs/52308507366
+
 ## Status in one paragraph
 
 The Rust core (XML scene format, keyframes, easing incl. cubic bezier, transforms,
 blend modes, 29 blend ids, 315-effect catalogue, 20-shape catalogue, editing operations)
-is implemented and covered by passing tests. The software renderer produces real PNG
-frames for shape and text layers with opacity, blend modes, parenting, gradients and 9
-implemented effects (1 approximate) — see `examples/render_1000.png`. The Android app
-code (dashboard, editor, timeline, inspector, effects browser, JNI bridge, project
-storage) is written but has **not been compiled or run yet** because this machine has no
-JDK/Android SDK and GitHub authentication was not available to run CI. Video/audio
-decoding, MP4/GIF export, GPU (wgpu) rendering and the remaining ~305 effects are not
+is implemented and covered by 83 passing tests. The software renderer produces real PNG
+frames and animated GIFs for shape and text layers with opacity, blend modes, parenting,
+gradients and 35 of 315 effects (24 exact + 10 approximate + lift) — see
+`examples/render_1000.png` and `examples/demo.gif`. The Android app (dashboard, editor,
+timeline, inspector, effects browser, GIF export, JNI bridge, project storage) compiles
+in CI into a **debug-signed** APK (`v0.1.0`) and passes `apksigner verify`, but has not
+been installed or run on a device yet, so its UI rows stay BELUM DITES. Release-key
+signing needs the `RUSONE_*` secrets. Video/audio decoding, MP4 export, GPU (wgpu)
+rendering, masks, graph editor, TTF fonts and the remaining 280 effects are not
 implemented. Nothing is claimed as done without evidence; see TEST_REPORT.md.

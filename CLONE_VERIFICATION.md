@@ -82,7 +82,17 @@ app). When the APK is available, this section must be filled from real captures.
 
 | Test | Expected | Actual | Verified | Status |
 |------|----------|--------|----------|--------|
-| Gradle assembleRelease | APK built | not run (no JDK/SDK locally, no CI) | ❌ | BELUM DITES |
-| apksigner verify | valid signature | not run | ❌ | BLOCKED |
-| Install + launch on device/emulator | opens to dashboard | not run | ❌ | BLOCKED |
+| Gradle assembleRelease / assembleDebug | APK built | CI run 52308507366 job 161773097467 success (Gradle `assembleDebug`, because no release keystore secret was set); artifact 12,982,384 B | ✅ | JALAN (debug fallback) |
+| apksigner verify | valid signature | CI step output: `Verifies`, v2 scheme true, 1 signer CN=Android Debug; log in artifact `apksigner.log`; SHA-256 `889031526621303188e113125fd1c7a6b40183be532fe451effd0e6e66e87a62` matches recomputed hash | ✅ | JALAN (debug-signed, not release-signed) |
+| GitHub Release | APK published | https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.1.0 (run 52309414449 success) with `app-debug.apk` and `apk.sha256` | ✅ | JALAN (debug-signed APK) |
+| Release signing with project keystore | signed with release key | secrets `RUSONE_KEYSTORE_BASE64`, `RUSONE_KEYSTORE_PASSWORD`, `RUSONE_KEY_ALIAS`, `RUSONE_KEY_PASSWORD` not set → debug fallback used | ❌ | BLOCKED (secrets missing) |
+| Install + launch on device/emulator | opens to dashboard | not run (no emulator/adb here) | ❌ | BELUM DITES |
 | Instrumentation tests | pass | not written | ❌ | BELUM |
+
+## CI runs
+
+| Run | Commit | Event | Result |
+|---|---|---|---|
+| [52308006019](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52308006019) | 52891a0 | push | failure: cargo-ndk ran at repo root (`could not find Cargo.toml`); rust-tests job passed |
+| [52308507366](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52308507366) | 54eac85 | push | success (rust-tests + build-apk with debug-signed APK, apksigner, sha256, artifact) |
+| [52309414449](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52309414449) | 54eac85 | tag v0.1.0 | success; Release v0.1.0 published |
