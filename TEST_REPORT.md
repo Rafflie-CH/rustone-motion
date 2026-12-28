@@ -255,3 +255,68 @@ Release: https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.1.0
 - APK was **not installed or launched** on a device/emulator (no adb/emulator here).
   Rows 53–62 in FITUR.md stay BELUM DITES.
 - Kotlin unit tests and instrumentation tests do not exist yet.
+
+## 8. Session 4 (2026-12-28, later) — masks, speed, graph engine, 18 effects, MP4 code
+
+### Environment check
+
+```
+GITHUB_TOKEN SET 40; RUSONE_KEYSTORE_BASE64 / _PASSWORD / _ALIAS / _KEY_PASSWORD MISSING
+java, javac, gradle, adb, apksigner, sdkmanager: MISSING; ANDROID_HOME unset
+```
+
+→ `BLOCKED: keystore rilis belum tersedia` (debug fallback APK only) and no device run.
+
+### Rust tests
+
+```bash
+cargo test --workspace --manifest-path engine/Cargo.toml
+```
+
+```
+rusone-core:   55 passed; 0 failed   (was 53)
+rusone-render: 34 passed; 0 failed   (was 30)
+```
+
+**89 passed, 0 failed.** New tests:
+- `edit::tests::easing_clipping_mask_and_speed_ops` — `setKeyframeEasing` with
+  `cubicBezier 0.25 0.1 0.25 1.0` changes the location at 0.5 from 50 (linear) to 80.24;
+  `setClippingMask` survives XML round-trip; `setSpeed` 2.0 writes `speed="2.0"` and
+  reloads; speed 1 clears it; invalid inputs rejected.
+- `eval::tests::track_json_lists_keyframes_with_easing` — track JSON returns `t`, `value`,
+  `easing`; unknown tracks/elements/effects are errors.
+- `tests::clipping_mask_layer_clips_the_composite_below` — red 10..90 rect clipped by a
+  35..65 mask rect: inside is red (not the blue mask colour), outside is fully transparent.
+- `tests::mask_blend_modes_restrict_alpha_in_render` — `mask` blend mode hides a layer
+  over a transparent backdrop.
+- `tests::speed_map_remaps_local_time_in_render` — speed ramp 0→1 maps local 0.5 to 0.25
+  (keyframed x at 35 instead of 50).
+- `effects::tests::new_effects_do_the_expected_pixel_math` — channelmap swaps channels,
+  satvib −1 desaturates, dissolve 0/1 removes/keeps everything, wipe 0–50% keeps left half,
+  blink 1 Hz off at 0.75 and on at 0.25, transform scale 2 spreads a pixel, dblur spreads
+  alpha, noise changes pixels and keeps alpha.
+- `every_implemented_effect_runs_with_defaults` extended to the 53 implemented ids
+  (each must exist in the 315-effect catalogue and run with catalogue defaults).
+
+### CLI / corpus re-check
+
+```
+presets ok=13 fail=0      examples ok=6 fail=0
+roundtrip ok: 3970 bytes, 5 elements
+wrote /tmp/r1000.png (37332 bytes, 270x480)
+wrote /tmp/demo.gif (71626 bytes, 270x480, 10 fps)
+```
+
+### CI
+
+Run 52332179005 (push of commit a84e01a, code only): **success** — job 161853807436
+`Rust engine tests`, job 161854093589 `Build and sign APK`; artifact `rusone-motion-apk`
+10,170,886 B. This run compiles the new Kotlin (`Mp4Exporter.kt`, Graph tab, Inspector
+controls); the Rust test log artifact is `rust-tests-log` 2,462 B.
+
+### Not run
+
+- MP4 export (`Mp4Exporter.kt`): never executed → row 49 BELUM DITES. No output file,
+  container/codec/resolution/fps/duration/playback check exists yet.
+- Graph editor UI, clipping-mask toggles, speed field: code compiled, UI never run.
+- APK not installed/launched on any device.

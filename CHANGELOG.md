@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.2.0 (APK v0.2.0) — 2026-12-28 (session 4)
+
+### Added
+
+- Engine: clipping-mask layer rendering (`clippingMask="true"` clips the composite below),
+  `setClippingMask` op; mask / clipping-mask / exclude blend modes verified at render level.
+- Engine: speed-map evaluation — `Element::local_time` remaps time by the normalised
+  integral of speed; single `speed` attribute parse/write; `setSpeed` op.
+- Engine: graph-editor support — `setKeyframeEasing` op (any `cubicBezier x1 y1 x2 y2` on
+  an existing keyframe), `eval::track_json`, JNI `nativeTrackJson`.
+- Engine: 18 more effects → 53 of 315 implemented (28 exact + 24 approximate + `lift`):
+  satvib, channelmap, channelmaphsv, dissolve, wipe, wipe2, dblur, boxblur3, feather,
+  flicker, flicker2, blink, blink2, transform, colorhot, colorhot2, flip, noise.
+- Android (compiled only, never run): `engine/Mp4Exporter.kt` (MediaCodec H.264 +
+  MediaMuxer MP4, RGBA→I420 conversion, EOS drain, partial file cleanup),
+  `EditorViewModel.exportMp4`, "Export MP4" button; Graph tab with draggable cubic Bezier
+  handles + presets wired to `setKeyframeEasing`; Inspector speed field, clipping-mask
+  toggles, more blend-mode buttons (`mask`, `clipping-mask`, `exclude`, `difference`,
+  `hardlight`, `softlight`).
+- Tests: 89 Rust tests (55 core + 34 render), up from 83.
+
+### Changed
+
+- App version 0.2.0 (versionCode 2).
+- FITUR.md counter: JALAN 33, SEBAGIAN 16, BELUM DITES 11, BELUM 5, BLOCKED 1 →
+  **33/66 = 50.0% JALAN**.
+
+### Blocked / not verified
+
+- Release keystore secrets still MISSING → APK remains debug-signed.
+- MP4 export, Graph tab and new Inspector controls were compiled in CI but never run on
+  a device/emulator (no adb/emulator in the VM).
+- wgpu/GPU, TTF fonts, video/audio import, effect-based masks, remaining 262 effects and
+  UI parity remain unimplemented.
+
 ## 0.1.0 (APK v0.1.0) — 2026-12-28 (session 3)
 
 ### Added

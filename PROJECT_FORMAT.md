@@ -41,7 +41,17 @@ checked against a real export are marked **UNVERIFIED**; overall compatibility s
 Common attributes written in this order: `id`, `tag`, `label`, `hidden` (only when
 true), `startTime`, `endTime`, `clippingMask` (only true), `fillType`, `blending`
 (omitted for normal), type-specific (`s` for shapes; `size`, `font`, `wrapWidth`, `align`
-for text; camera attributes), `parent`, then any unknown attributes preserved verbatim.
+for text; camera attributes), `parent`, `speed` (only when a single speed ≠ 1), then any
+unknown attributes preserved verbatim.
+
+Notes added in session 4:
+- `speed` attribute: read into a fixed `speed_map` track; written when the speed map has
+  at most one keyframe and the value is not 1. `<speedMap>` is written when it has more
+  than one keyframe (ffver 108). Evaluation remaps local time by the normalised integral
+  of speed (`Element::local_time`); the exact reference remap formula is UNVERIFIED.
+- `clippingMask="true"`: our renderer treats the layer as a clipping mask that clips the
+  composite below it. Reference stacking rule is UNVERIFIED (community docs only name the
+  attribute).
 
 Common children written in order: `transform`, `fillColor`, `gradient`, `effect` (stack
 order), `gain`, `speedMap` (only when >1 keyframe), decorations (`border`, `shadow`,

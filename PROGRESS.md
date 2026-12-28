@@ -1,6 +1,42 @@
 # PROGRESS
 
-Last updated: 2026-12-28 (session 1). Read this file first in every session.
+Last updated: 2026-12-28 (session 4). Read this file first in every session.
+
+## Session 4 (2026-12-28, continuation) — engine features + MP4 code
+
+- Secrets re-check (values never printed): `GITHUB_TOKEN` SET (40 chars);
+  `RUSONE_KEYSTORE_BASE64`, `RUSONE_KEYSTORE_PASSWORD`, `RUSONE_KEY_ALIAS`,
+  `RUSONE_KEY_PASSWORD` → MISSING. → `BLOCKED: keystore rilis belum tersedia`; no
+  release-signed APK is claimed. No token/credential found in repo files or history
+  (`git grep` negative; `git log --all -S 'ghp_'` only shows the redaction commit text).
+  No adb/emulator/JDK/Android SDK in this VM → on-device run stays BELUM DITES.
+- Engine (Rust, `cargo test --workspace` → **89 passed, 0 failed**: 55 core + 34 render;
+  was 83):
+  - Clipping masks: `clippingMask="true"` layer clips the composite below (alpha multiply,
+    zeroed RGB when fully clipped), layer itself not drawn; `setClippingMask` op.
+  - Mask/clipping-mask/exclude blend modes verified at render level.
+  - Speed map: `Element::local_time` remaps time by the normalised integral of speed;
+    single `speed` attr parsed/written; `setSpeed` op.
+  - Graph editor engine: `setKeyframeEasing` op, `eval::track_json`, JNI `nativeTrackJson`.
+  - 18 more effects → **53 of 315** (28 exact + 24 approximate + `lift`): satvib, channelmap,
+    channelmaphsv, dissolve, wipe, wipe2, dblur, boxblur3, feather, flicker, flicker2,
+    blink, blink2, transform, colorhot, colorhot2, flip, noise.
+  - Reference corpus re-check: 13/13 presets + 6/6 community scenes parse; CLI roundtrip,
+    PNG and GIF output unchanged (37,332 B PNG, 71,626 B GIF).
+- Android (compiled only; never run): `engine/Mp4Exporter.kt` (MediaCodec H.264 +
+  MediaMuxer, RGBA→I420, EOS drain), `EditorViewModel.exportMp4`, "Export MP4" button,
+  Graph tab (draggable Bezier handles + presets, wired to `setKeyframeEasing`), Inspector
+  speed field, clipping-mask toggles, more blend-mode buttons. Version bumped to 0.2.0
+  (versionCode 2).
+- CI run 52332179005 (push a84e01a, before the doc/version commit) **success**: jobs
+  161853807436 (`Rust engine tests`) and 161854093589 (`Build and sign APK`); artifact
+  `rusone-motion-apk` 10,170,886 B. This proves the new Kotlin compiles into the APK;
+  it does NOT prove MP4 export works (never executed).
+- FITUR.md counter: JALAN 33, SEBAGIAN 16, BELUM DITES 11, BELUM 5, BLOCKED 1 →
+  **33/66 = 50.0% JALAN**.
+- Still open: signing keystore secrets; device/emulator run (rows 49, 53–62); reference APK
+  (row 8); wgpu/GPU, TTF fonts, video/audio import, remaining 262 effects, effect-based
+  masks, UI parity.
 
 ## Session 3 (2026-12-28, continuation) — GitHub unblocked
 

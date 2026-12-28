@@ -2,7 +2,7 @@
 
 Status: `JALAN` (works + tested with evidence), `SEBAGIAN`, `BELUM`, `BELUM DITES`,
 `BLOCKED`. Evidence references are the automated tests in TEST_REPORT.md
-(`cargo test --workspace --manifest-path engine/Cargo.toml`, 74 tests passing on
+(`cargo test --workspace --manifest-path engine/Cargo.toml`, 89 tests passing on
 2026-12-28) or CLI runs. Android UI rows are `BELUM DITES` until CI builds and a device /
 emulator run exists.
 
@@ -11,15 +11,15 @@ emulator run exists.
 | No | Feature | Reference Verified | Implemented | UI Connected | Engine Working | Test Passing | Status |
 |----|---------|-------------------|-------------|--------------|----------------|--------------|--------|
 | 1 | Keyframe System | ✅ (XML docs + presets) | ✅ engine | partial (add/remove only) | ✅ | ✅ core 8 tests | JALAN (engine) / UI BELUM DITES |
-| 2 | Graph Editor | ✅ (vendor help) | ❌ | ❌ | n/a | ❌ | BELUM |
+| 2 | Graph Editor | ✅ (vendor help) | ✅ engine (`setKeyframeEasing`, `track_json`) + UI Graph tab code | code (BELUM DITES) | ✅ bezier changes interpolation (x 50 → 80.24) | ✅ core tests `easing_clipping_mask_and_speed_ops`, `track_json_lists_keyframes_with_easing`; render `easing_curve_changes_rendered_position` | SEBAGIAN (engine JALAN, UI compiled only) |
 | 3 | Easing Functions | ✅ cubic bezier | ✅ | ❌ (fixed ease-in-out on new KF) | ✅ | ✅ 6 tests | SEBAGIAN |
 | 4 | Timeline | ✅ (docs) | ✅ UI code | ✅ code | ✅ frame eval | ❌ UI untested | BELUM DITES |
 | 5 | Layer Management | ✅ (7 layer tags) | ✅ parse/write + ops | ✅ code | ✅ ordering/parenting | ✅ | JALAN engine / UI BELUM DITES |
 | 6 | Transform | ✅ (defaults/attrs) | ✅ | ✅ code | ✅ | ✅ 5 tests | JALAN engine / UI BELUM DITES |
-| 7 | Masking | ✅ (clippingMask attr) | ❌ rendering | ❌ | ❌ | ❌ | BELUM |
+| 7 | Masking | ✅ (clippingMask attr, mask blend ids) | ✅ clipping-mask layer + mask/clipping-mask/exclude alpha modes | code (BELUM DITES) | ✅ | ✅ render `clipping_mask_layer_clips_the_composite_below`, `mask_blend_modes_restrict_alpha_in_render` | SEBAGIAN (clipping layer masks JALAN engine; effect masks `maskblur`/`showMask`/`maskToLayer` and mask UI BELUM) |
 | 8 | Blending | ✅ (29 ids) | ✅ ids + 26 formulas | ✅ code | ✅ | ✅ 6 tests | SEBAGIAN (soft-overlay approx.) |
-| 9 | Effects | ✅ 315 in catalogue | 35 of 315 render (24 exact + 10 approx + lift) | ✅ browser code | 35 implemented | ✅ tests (catalogue default run + pixel math) | SEBAGIAN |
-| 10 | Export MP4 | ✅ (vendor) | ❌ | ❌ | ❌ | ❌ | BELUM |
+| 9 | Effects | ✅ 315 in catalogue | 53 of 315 render (28 exact + 24 approx + lift) | ✅ browser code | 53 implemented | ✅ tests (catalogue default run + pixel math + new-effects math) | SEBAGIAN |
+| 10 | Export MP4 | ✅ (vendor) | ✅ code `Mp4Exporter.kt` (MediaCodec H.264 + MediaMuxer) | code (Export MP4 button) | untested | ❌ never executed | BELUM DITES |
 | 11 | Export PNG | ✅ | ✅ engine | ✅ code | ✅ | ✅ PNG valid, CLI 3 files | JALAN engine / UI BELUM DITES |
 | 12 | Export GIF | ✅ | ✅ engine (GIF89a, 216 colours) | ✅ code (Export GIF button) | ✅ | ✅ 4 tests + Pillow decode of CLI output (20 frames, 100 ms, loop 0) | JALAN engine / UI BELUM DITES |
 | 13 | Audio | ✅ (layer tag, gain) | parse/write only | ❌ | ❌ | ❌ | SEBAGIAN |
@@ -58,6 +58,10 @@ app). When the APK is available, this section must be filled from real captures.
 | Resize layer duration → visible window | clip | `visible_at`, `local_time` | ✅ core test | JALAN engine |
 | Save project → reload identical | full state | file round-trip test | ✅ core test | JALAN engine |
 | Undo / Redo | restore previous XML | code only | ❌ | BELUM DITES |
+| Clipping mask layer clips the composite below | alpha clip | render test: red inside mask, transparent outside | ✅ engine | JALAN engine |
+| Speed map retimes the layer | remap u | render test: ramp 0→1 maps 0.5 → 0.25, x 35 not 50 | ✅ engine | JALAN engine |
+| Edit easing curve (graph edit) | different interpolation | edit test: 50 → 80.24; UI Graph tab compiled only | ✅ engine / ❌ UI | SEBAGIAN |
+| Export MP4 | playable H.264 file | code compiled in CI, never run | ❌ | BELUM DITES |
 | Drag keyframe in timeline (UI) | move KF | not implemented | ❌ | BELUM |
 | Pinch zoom / pan canvas (UI) | view transform | not implemented | ❌ | BELUM |
 | Effects: add, set param, output changes | pixel change | blur spreads alpha, brightness test, edit ops test; 35 ids run with catalogue defaults | ✅ engine | JALAN engine / UI BELUM DITES |
@@ -88,6 +92,8 @@ app). When the APK is available, this section must be filled from real captures.
 | Release signing with project keystore | signed with release key | secrets `RUSONE_KEYSTORE_BASE64`, `RUSONE_KEYSTORE_PASSWORD`, `RUSONE_KEY_ALIAS`, `RUSONE_KEY_PASSWORD` not set → debug fallback used | ❌ | BLOCKED (secrets missing) |
 | Install + launch on device/emulator | opens to dashboard | not run (no emulator/adb here) | ❌ | BELUM DITES |
 | Instrumentation tests | pass | not written | ❌ | BELUM |
+| Session 4 build (masks/speed/graph/MP4 code) | APK built | run 52332179005 success (commit a84e01a), artifact `rusone-motion-apk` 10,170,886 B; Rust tests 89 in CI | ✅ | JALAN (compiles; features not run) |
+| On-device MP4 export / Graph tab / MP4 playback | works on device | not run (no emulator/adb) | ❌ | BELUM DITES |
 
 ## CI runs
 
@@ -96,3 +102,4 @@ app). When the APK is available, this section must be filled from real captures.
 | [52308006019](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52308006019) | 52891a0 | push | failure: cargo-ndk ran at repo root (`could not find Cargo.toml`); rust-tests job passed |
 | [52308507366](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52308507366) | 54eac85 | push | success (rust-tests + build-apk with debug-signed APK, apksigner, sha256, artifact) |
 | [52309414449](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52309414449) | 54eac85 | tag v0.1.0 | success; Release v0.1.0 published |
+| [52332179005](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52332179005) | a84e01a | push | success: jobs 161853807436 (`Rust engine tests`) and 161854093589 (`Build and sign APK`); artifact 10,170,886 B |
