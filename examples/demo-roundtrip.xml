@@ -1,0 +1,88 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Demo 5 Layers" width="540" height="960" exportWidth="540" exportHeight="960" bgcolor="#FF1B1F2A" totalTime="2000" fps="30" modifiedTime="1798450000000" amver="1028425" ffver="106" am="com.alightcreative.motion/5.0.273.1028425" amplatform="android">
+  <shape id="1" label="Rectangle 1" startTime="0" endTime="2000" fillType="color" s=".rect">
+    <transform>
+      <location value="270.000000,480.000000,0.000000"/>
+      <pivot value="0.000000,0.000000"/>
+      <scale value="2.200000,1.200000"/>
+      <skew value="0.000000,0.000000"/>
+      <rotation>
+        <kf t="0.000000" v="0.000000" e="cubicBezier 0.42 0.0 0.58 1.0"/>
+        <kf t="1.000000" v="360.000000"/>
+      </rotation>
+      <opacity value="1.000000"/>
+    </transform>
+    <fillColor value="#FFE3914C"/>
+    <effect id="com.alightcreative.effects.gaussianblur" locallyApplied="true">
+      <property name="strength" type="float">
+        <kf t="0.000000" v="0.050000"/>
+        <kf t="0.500000" v="0.250000" e="cubicBezier 0.42 0.0 0.58 1.0"/>
+        <kf t="1.000000" v="0.050000"/>
+      </property>
+    </effect>
+    <property name="size" type="vec2" value="100.000000,100.000000"/>
+  </shape>
+  <shape id="2" label="Star 1" startTime="0" endTime="2000" fillType="color" s=".star">
+    <transform>
+      <location>
+        <kf t="0.000000" v="140.000000,220.000000,0.000000" e="cubicBezier 0.25 0.1 0.25 1.0"/>
+        <kf t="1.000000" v="400.000000,760.000000,0.000000"/>
+      </location>
+      <pivot value="0.000000,0.000000"/>
+      <scale value="0.800000,0.800000"/>
+      <skew value="0.000000,0.000000"/>
+      <rotation value="0.000000"/>
+      <opacity>
+        <kf t="0.000000" v="0.300000"/>
+        <kf t="1.000000" v="1.000000" e="cubicBezier 0.42 0.0 0.58 1.0"/>
+      </opacity>
+    </transform>
+    <fillColor value="#FF35C6F4"/>
+    <effect id="com.alightcreative.effects.brightcont2" locallyApplied="true">
+      <property name="brightness" type="float" value="0.150000"/>
+      <property name="contrast" type="float" value="0.100000"/>
+    </effect>
+    <property name="pointCount" type="float" value="5.000000"/>
+    <property name="outerRadius" type="float" value="90.000000"/>
+    <property name="innerRadius" type="float" value="45.000000"/>
+    <property name="offsetAngle" type="float" value="0.000000"/>
+  </shape>
+  <shape id="3" label="Circle 1" startTime="0" endTime="2000" fillType="gradient" s=".circle" parent="5">
+    <transform>
+      <location value="0.000000,-260.000000,0.000000"/>
+      <pivot value="0.000000,0.000000"/>
+      <scale value="0.700000,0.700000"/>
+      <skew value="0.000000,0.000000"/>
+      <rotation value="0.000000"/>
+      <opacity value="1.000000"/>
+    </transform>
+    <fillColor value="#FFFFFFFF"/>
+    <gradient type="radial" startColor="#FFFF5F6D" endColor="#80000000" start="0.500000,0.500000" end="1.000000,1.000000"/>
+    <property name="size" type="vec2" value="100.000000,100.000000"/>
+  </shape>
+  <text id="4" label="Text 1" startTime="200" endTime="2000" fillType="color" size="44" font="googlefonts?name=Roboto&amp;weight=400" wrapWidth="500" align="center">
+    <transform>
+      <location value="270.000000,120.000000,0.000000"/>
+      <pivot value="0.000000,0.000000"/>
+      <scale value="1.000000,1.000000"/>
+      <skew value="0.000000,0.000000"/>
+      <rotation value="0.000000"/>
+      <opacity>
+        <kf t="0.000000" v="0.000000"/>
+        <kf t="1.000000" v="1.000000"/>
+      </opacity>
+    </transform>
+    <fillColor value="#FFFFFFFF"/>
+    <content>RUSTONE MOTION</content>
+  </text>
+  <nullobj id="5" label="Null 1" startTime="0" endTime="2000">
+    <transform>
+      <location value="270.000000,680.000000,0.000000"/>
+      <pivot value="0.000000,0.000000"/>
+      <scale value="1.000000,1.000000"/>
+      <skew value="0.000000,0.000000"/>
+      <rotation value="0.000000"/>
+      <opacity value="1.000000"/>
+    </transform>
+  </nullobj>
+</scene>

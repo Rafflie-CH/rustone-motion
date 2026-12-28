@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="icon_background">#FF10141F</color>
+    <color name="brand_orange">#FFE07A3C</color>
+    <color name="brand_cyan">#FF35C6F4</color>
+    <color name="brand_green">#FF3EE08A</color>
+</resources>

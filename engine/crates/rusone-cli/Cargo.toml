@@ -1,0 +1,13 @@
+[package]
+name = "rusone-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rusone"
+path = "src/main.rs"
+
+[dependencies]
+rusone-core = { path = "../rusone-core" }
+rusone-render = { path = "../rusone-render" }

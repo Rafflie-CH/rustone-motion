@@ -1,0 +1,707 @@
+//! CPU software renderer for RustOne Motion scenes.
+//!
+//! Pipeline: evaluate the scene at a time → resolve transforms and parenting → rasterise
+//! shape / text layers with anti-aliasing (4x4 supersampling) → run CPU effects → composite
+//! layers in z-order with opacity and blend mode. Output is an RGBA8 frame (straight alpha)
+//! that can be encoded as PNG.
+//!
+//! The GPU path (wgpu shaders) is not implemented yet; this renderer is the reference
+//! implementation of the pixel behaviour and runs the automated tests.
+
+pub mod effects;
+pub mod font;
+pub mod shapes;
+
+use effects::Outcome;
+use rusone_core::blend::{composite as blend_composite, BlendMode};
+use rusone_core::eval::visible_elements;
+use rusone_core::transform::{mat_invert, mat_mul, TransformValue};
+use rusone_core::{
+    catalog, Element, ElementKind, Gradient, Scene, ShapeData, Value,
+};
+use std::collections::HashMap;
+
+#[derive(Clone, Debug)]
+pub struct Layer {
+    pub w: u32,
+    pub h: u32,
+    /// Straight-alpha RGBA, row-major.
+    pub px: Vec<[f32; 4]>,
+}
+
+impl Layer {
+    pub fn new(w: u32, h: u32) -> Self {
+        Layer { w, h, px: vec![[0.0, 0.0, 0.0, 0.0]; (w as usize) * (h as usize)] }
+    }
+
+    pub fn filled(w: u32, h: u32, c: [f32; 4]) -> Self {
+        Layer { w, h, px: vec![c; (w as usize) * (h as usize)] }
+    }
+
+    #[inline]
+    pub fn idx(&self, x: u32, y: u32) -> usize {
+        (y as usize) * (self.w as usize) + x as usize
+    }
+
+    /// Composite `src` over `self` with an overall opacity and blend mode.
+    pub fn composite_over(&mut self, src: &Layer, opacity: f32, mode: BlendMode) {
+        debug_assert_eq!(self.px.len(), src.px.len());
+        let opacity = opacity.clamp(0.0, 1.0);
+        for (dst, s) in self.px.iter_mut().zip(src.px.iter()) {
+            let a = s[3] * opacity;
+            if a <= 1e-6 {
+                continue;
+            }
+            let out = blend_composite(mode, *dst, [s[0], s[1], s[2], a]);
+            *dst = out;
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RenderReport {
+    pub rendered_elements: usize,
+    pub unimplemented_effects: Vec<String>,
+    pub approximate_effects: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Frame {
+    pub width: u32,
+    pub height: u32,
+    /// Straight-alpha RGBA8.
+    pub rgba: Vec<u8>,
+    pub report: RenderReport,
+}
+
+impl Frame {
+    /// Encode the frame as PNG.
+    pub fn to_png(&self) -> Result<Vec<u8>, String> {
+        let mut out = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut out, self.width, self.height);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut writer = enc.write_header().map_err(|e| format!("png header: {e}"))?;
+            writer.write_image_data(&self.rgba).map_err(|e| format!("png data: {e}"))?;
+        }
+        Ok(out)
+    }
+}
+
+fn to_u8(v: f32) -> u8 {
+    (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+}
+
+fn layer_to_rgba8(layer: &Layer) -> Vec<u8> {
+    let mut out = Vec::with_capacity(layer.px.len() * 4);
+    for p in &layer.px {
+        out.push(to_u8(p[0]));
+        out.push(to_u8(p[1]));
+        out.push(to_u8(p[2]));
+        out.push(to_u8(p[3]));
+    }
+    out
+}
+
+/// Build the evaluated parameter map of a shape (explicit `<property>` values override the
+/// template defaults from the catalog).
+fn shape_params(sh: &ShapeData, local_t: f32) -> shapes::Params {
+    let mut map = shapes::Params::new();
+    if let Some(slug) = sh.template.as_deref().map(|s| s.trim_start_matches('.')) {
+        if let Some(def) = catalog::shape(slug) {
+            for p in &def.params {
+                if let Some(d) = &p.default {
+                    let ty = match p.tag.as_str() {
+                        "point" => rusone_core::PropType::Vec2,
+                        "switch" => rusone_core::PropType::Bool,
+                        "slider" if p.param_type.as_deref() == Some("integer") => rusone_core::PropType::Float,
+                        _ => rusone_core::PropType::Float,
+                    };
+                    if let Ok(v) = Value::parse(ty, d) {
+                        map.insert(p.id.clone(), v);
+                    }
+                }
+            }
+        }
+    }
+    for p in &sh.params {
+        map.insert(p.name.clone(), p.track.evaluate(local_t));
+    }
+    map
+}
+
+struct GradientEval<'a> {
+    g: &'a Gradient,
+    min: [f32; 2],
+    size: [f32; 2],
+}
+
+impl<'a> GradientEval<'a> {
+    fn color_at(&self, local: [f32; 2]) -> [f32; 4] {
+        let sx = self.size[0].max(1e-6);
+        let sy = self.size[1].max(1e-6);
+        let u = (local[0] - self.min[0]) / sx;
+        let v = (local[1] - self.min[1]) / sy;
+        let p0 = self.g.start;
+        let p1 = self.g.end;
+        let t = match self.g.kind.as_str() {
+            "radial" => {
+                let dx = u - p0[0];
+                let dy = v - p0[1];
+                let r = ((p1[0] - p0[0]).powi(2) + (p1[1] - p0[1]).powi(2)).sqrt().max(1e-6);
+                ((dx * dx + dy * dy).sqrt() / r).clamp(0.0, 1.0)
+            }
+            "sweep" => {
+                let dx = u - p0[0];
+                let dy = v - p0[1];
+                let a = dy.atan2(dx);
+                ((a + std::f32::consts::PI) / std::f32::consts::TAU).clamp(0.0, 1.0)
+            }
+            _ => {
+                let dx = p1[0] - p0[0];
+                let dy = p1[1] - p0[1];
+                let len2 = dx * dx + dy * dy;
+                if len2 < 1e-9 {
+                    0.0
+                } else {
+                    (((u - p0[0]) * dx + (v - p0[1]) * dy) / len2).clamp(0.0, 1.0)
+                }
+            }
+        };
+        let mut stops: Vec<(f32, rusone_core::Color)> = self.g.stops.clone();
+        stops.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let c = if stops.is_empty() {
+            self.g.start_color.lerp(self.g.end_color, t)
+        } else {
+            // Piecewise over explicit stops, with the two endpoint colours as bounds.
+            let mut list = vec![(0.0, self.g.start_color)];
+            list.extend(stops);
+            list.push((1.0, self.g.end_color));
+            list.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            let mut col = list[0].1;
+            for w in list.windows(2) {
+                let (t0, c0) = w[0];
+                let (t1, c1) = w[1];
+                if t >= t0 && t <= t1 {
+                    let k = if (t1 - t0).abs() < 1e-6 { 0.0 } else { (t - t0) / (t1 - t0) };
+                    col = c0.lerp(c1, k);
+                    break;
+                }
+            }
+            col
+        };
+        [c.r, c.g, c.b, c.a]
+    }
+}
+
+/// Rasterise polygons (local coordinates) transformed by `m` into `layer`.
+/// `color_at` receives the local-space coordinate of the pixel centre.
+fn raster_paths<F: Fn([f32; 2]) -> [f32; 4]>(
+    layer: &mut Layer,
+    paths: &[Vec<[f32; 2]>],
+    m: &[f32; 6],
+    color_at: F,
+) {
+    let inv = match mat_invert(m) {
+        Some(i) => i,
+        None => return,
+    };
+    // Bounding box of the transformed paths, clipped to the layer.
+    let mut min = [f32::INFINITY; 2];
+    let mut max = [f32::NEG_INFINITY; 2];
+    for poly in paths {
+        for q in poly {
+            let t = rusone_core::transform::mat_apply(m, *q);
+            min[0] = min[0].min(t[0]);
+            min[1] = min[1].min(t[1]);
+            max[0] = max[0].max(t[0]);
+            max[1] = max[1].max(t[1]);
+        }
+    }
+    if !min[0].is_finite() {
+        return;
+    }
+    let x0 = (min[0].floor() as i64).max(0) as u32;
+    let y0 = (min[1].floor() as i64).max(0) as u32;
+    let x1 = ((max[0].ceil() as i64) + 1).min(layer.w as i64).max(0) as u32;
+    let y1 = ((max[1].ceil() as i64) + 1).min(layer.h as i64).max(0) as u32;
+    const SS: u32 = 4;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let mut hits = 0u32;
+            for sy in 0..SS {
+                for sx in 0..SS {
+                    let cx = x as f32 + (sx as f32 + 0.5) / SS as f32;
+                    let cy = y as f32 + (sy as f32 + 0.5) / SS as f32;
+                    let lp = rusone_core::transform::mat_apply(&inv, [cx, cy]);
+                    if shapes::point_in_paths(paths, lp) {
+                        hits += 1;
+                    }
+                }
+            }
+            if hits == 0 {
+                continue;
+            }
+            let cov = hits as f32 / (SS * SS) as f32;
+            let center = rusone_core::transform::mat_apply(&inv, [x as f32 + 0.5, y as f32 + 0.5]);
+            let col = color_at(center);
+            let a = col[3] * cov;
+            if a <= 1e-6 {
+                continue;
+            }
+            let i = layer.idx(x, y);
+            let dst = layer.px[i];
+            let out = blend_composite(BlendMode::Normal, dst, [col[0], col[1], col[2], a]);
+            layer.px[i] = out;
+        }
+    }
+}
+
+fn evaluate_matrix(
+    scene: &Scene,
+    el: &Element,
+    t_ms: f32,
+    memo: &mut HashMap<i64, [f32; 6]>,
+    visiting: &mut Vec<i64>,
+) -> [f32; 6] {
+    if let Some(m) = memo.get(&el.id) {
+        return *m;
+    }
+    let own = el.transform.evaluate(el.local_time(t_ms)).matrix();
+    let m = match el.parent.and_then(|pid| scene.element(pid)) {
+        Some(parent) if !visiting.contains(&el.id) && parent.id != el.id => {
+            visiting.push(el.id);
+            let pm = evaluate_matrix(scene, parent, t_ms, memo, visiting);
+            visiting.pop();
+            mat_mul(&pm, &own)
+        }
+        _ => own,
+    };
+    memo.insert(el.id, m);
+    m
+}
+
+fn scale_matrix(m: &[f32; 6], sx: f32, sy: f32) -> [f32; 6] {
+    [m[0] * sx, m[1] * sy, m[2] * sx, m[3] * sy, m[4] * sx, m[5] * sy]
+}
+
+/// Render one frame of the scene at `time_ms` into an RGBA8 image of `out_w x out_h`.
+pub fn render_frame(scene: &Scene, time_ms: f32, out_w: u32, out_h: u32) -> Frame {
+    let out_w = out_w.max(1);
+    let out_h = out_h.max(1);
+    let mut report = RenderReport::default();
+    if let Err(e) = scene.validate() {
+        report.warnings.push(format!("scene validation: {e}"));
+    }
+    let bg = scene.bgcolor;
+    let mut canvas = Layer::filled(out_w, out_h, [bg.r, bg.g, bg.b, bg.a]);
+    let sx = out_w as f32 / scene.width.max(1) as f32;
+    let sy = out_h as f32 / scene.height.max(1) as f32;
+
+    let mut memo: HashMap<i64, [f32; 6]> = HashMap::new();
+    let mut visiting: Vec<i64> = Vec::new();
+
+    for (el, lt) in visible_elements(scene, time_ms) {
+        let tf = el.transform.evaluate(lt);
+        let opacity = tf.opacity.clamp(0.0, 1.0);
+        if opacity <= 1e-6 {
+            continue;
+        }
+        let m_canvas = evaluate_matrix(scene, el, time_ms, &mut memo, &mut visiting);
+        let m = scale_matrix(&m_canvas, sx, sy);
+
+        // Collect shape paths / fill description.
+        enum Content {
+            Paths(Vec<Vec<[f32; 2]>>),
+            Nothing,
+        }
+
+        let (content, color_at): (Content, Box<dyn Fn([f32; 2]) -> [f32; 4]>) = match &el.kind {
+            ElementKind::Shape(sh) => {
+                let slug = sh.template.as_deref().unwrap_or(".rect").trim_start_matches('.');
+                let params = shape_params(sh, lt);
+                let paths = shapes::paths(slug, &params);
+                if sh.template.is_some() && catalog::shape(slug).is_none() {
+                    report.warnings.push(format!("element {}: unknown shape template '{slug}' drawn as rectangle", el.id));
+                }
+                let fill_val = el.fill_color.as_ref().map(|t| t.evaluate(lt));
+                let color = fill_val.as_ref().map(|v| v.as_color()).unwrap_or(rusone_core::Color::rgba(1.0, 1.0, 1.0, 1.0));
+                let color_at: Box<dyn Fn([f32; 2]) -> [f32; 4]> = if let Some(g) = &el.gradient {
+                    if let Some((min, max)) = shapes::bbox(&paths) {
+                        let ge = GradientEval { g, min, size: [max[0] - min[0], max[1] - min[1]] };
+                        Box::new(move |lp| ge.color_at(lp))
+                    } else {
+                        let c = [color.r, color.g, color.b, color.a];
+                        Box::new(move |_| c)
+                    }
+                } else {
+                    // Multiply the layer opacity into the fill alpha so shapes with alpha
+                    // keep their colour in the copy-background path as well.
+                    let c = [color.r, color.g, color.b, color.a];
+                    Box::new(move |_| c)
+                };
+                (Content::Paths(paths), color_at)
+            }
+            ElementKind::Text(tx) => {
+                let fill_val = el.fill_color.as_ref().map(|t| t.evaluate(lt));
+                let color = fill_val.as_ref().map(|v| v.as_color()).unwrap_or(rusone_core::Color::rgba(1.0, 1.0, 1.0, 1.0));
+                if tx.font.is_some() {
+                    report.warnings.push(format!(
+                        "element {}: custom font '{}' not supported; using built-in bitmap font",
+                        el.id,
+                        tx.font.as_deref().unwrap_or("")
+                    ));
+                }
+                let rects = font::text_rects(&tx.content, tx.size, tx.wrap_width, &tx.align);
+                let paths: Vec<Vec<[f32; 2]>> = rects
+                    .iter()
+                    .map(|r| vec![[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]])
+                    .collect();
+                let c = [color.r, color.g, color.b, color.a];
+                (Content::Paths(paths), Box::new(move |_| c))
+            }
+            ElementKind::EmbedScene(_) => {
+                report.warnings.push(format!("element {}: nested <embedScene> rendering is not implemented yet", el.id));
+                (Content::Nothing, Box::new(|_| [0.0; 4]))
+            }
+            ElementKind::Audio => {
+                report.warnings.push(format!("element {}: audio playback is not implemented in the software renderer", el.id));
+                (Content::Nothing, Box::new(|_| [0.0; 4]))
+            }
+            ElementKind::Camera(_) | ElementKind::NullObj => (Content::Nothing, Box::new(|_| [0.0; 4])),
+            ElementKind::Drawing(d) => {
+                let mut paths = Vec::new();
+                for st in &d.strokes {
+                    let pts: Vec<[f32; 2]> = st.points.iter().map(|p| [p[0], p[1]]).collect();
+                    for w in pts.windows(2) {
+                        let a = w[0];
+                        let b = w[1];
+                        let dx = b[0] - a[0];
+                        let dy = b[1] - a[1];
+                        let len = (dx * dx + dy * dy).sqrt().max(1e-3);
+                        let nx = -dy / len * st.width * 0.5;
+                        let ny = dx / len * st.width * 0.5;
+                        paths.push(vec![
+                            [a[0] + nx, a[1] + ny],
+                            [b[0] + nx, b[1] + ny],
+                            [b[0] - nx, b[1] - ny],
+                            [a[0] - nx, a[1] - ny],
+                        ]);
+                    }
+                }
+                let c = [1.0, 1.0, 1.0, 1.0];
+                (Content::Paths(paths), Box::new(move |_| c))
+            }
+        };
+
+        if matches!(content, Content::Nothing) {
+            continue;
+        }
+        let paths = match content {
+            Content::Paths(p) => p,
+            Content::Nothing => continue,
+        };
+        if paths.is_empty() {
+            continue;
+        }
+        report.rendered_elements += 1;
+
+        // Visible (enabled) effects in stack order.
+        let visible_effects: Vec<&rusone_core::EffectInstance> = el.effects.iter().filter(|fx| !fx.hidden).collect();
+        let first_is_lift = visible_effects
+            .first()
+            .map(|fx| fx.id == "com.alightcreative.effects.lift")
+            .unwrap_or(false);
+
+        let mut layer;
+        let mut fx_iter_start = 0;
+
+        if first_is_lift {
+            // Copy Background: sample the composite below, masked by this layer's coverage.
+            let fill = visible_effects[0]
+                .param("fill")
+                .map(|p| p.track.evaluate(lt).as_f32())
+                .unwrap_or(0.0);
+            let mut mask = Layer::new(out_w, out_h);
+            raster_paths(&mut mask, &paths, &m, color_at.as_ref());
+            layer = Layer::new(out_w, out_h);
+            for i in 0..layer.px.len() {
+                let below = canvas.px[i];
+                let cov = mask.px[i][3];
+                if fill <= 0.0 {
+                    // mix(comp * texAlpha, texColor, fill) with fill=0
+                    layer.px[i] = [below[0], below[1], below[2], below[3] * cov];
+                } else {
+                    let tex = mask.px[i];
+                    layer.px[i] = [
+                        tex[0] * fill + below[0] * cov * (1.0 - fill),
+                        tex[1] * fill + below[1] * cov * (1.0 - fill),
+                        tex[2] * fill + below[2] * cov * (1.0 - fill),
+                        tex[3] * fill + below[3] * cov * (1.0 - fill),
+                    ];
+                }
+            }
+            fx_iter_start = 1;
+        } else {
+            layer = Layer::new(out_w, out_h);
+            raster_paths(&mut layer, &paths, &m, color_at.as_ref());
+        }
+
+        for fx in visible_effects.iter().skip(fx_iter_start) {
+            let params = rusone_core::eval::eval_effect_params(fx, lt);
+            match effects::apply(&fx.id, &params, &mut layer, out_w, time_ms) {
+                Outcome::Applied => {}
+                Outcome::Approximate => {
+                    if !report.approximate_effects.contains(&fx.id) {
+                        report.approximate_effects.push(fx.id.clone());
+                    }
+                }
+                Outcome::Unimplemented => {
+                    if !report.unimplemented_effects.contains(&fx.id) {
+                        report.unimplemented_effects.push(fx.id.clone());
+                    }
+                }
+            }
+        }
+
+        let mode = el.blending.unwrap_or(BlendMode::Normal);
+        canvas.composite_over(&layer, opacity, mode);
+    }
+
+    Frame { width: out_w, height: out_h, rgba: layer_to_rgba8(&canvas), report }
+}
+
+/// Render a single frame and encode it as PNG.
+pub fn render_png(scene: &Scene, time_ms: f32, out_w: u32, out_h: u32) -> Result<(Vec<u8>, RenderReport), String> {
+    let frame = render_frame(scene, time_ms, out_w, out_h);
+    let png = frame.to_png()?;
+    Ok((png, frame.report))
+}
+
+/// Render every frame of the scene at `fps` (export pipeline core).
+pub fn render_all_frames(scene: &Scene, fps: f32, out_w: u32, out_h: u32) -> Vec<(f32, Frame)> {
+    rusone_core::eval::frame_times(scene, fps)
+        .into_iter()
+        .map(|t| (t, render_frame(scene, t, out_w, out_h)))
+        .collect()
+}
+
+/// Preview helper: evaluate a transform at time without rasterising.
+pub fn transform_value_at(el: &Element, scene_time_ms: f32) -> TransformValue {
+    el.transform.evaluate(el.local_time(scene_time_ms))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusone_core::easing::Easing;
+    use rusone_core::{Color, EffectInstance, Keyframe, PropType, Track};
+
+    fn pixel(frame: &Frame, x: u32, y: u32) -> [u8; 4] {
+        let i = (y * frame.width + x) as usize * 4;
+        [frame.rgba[i], frame.rgba[i + 1], frame.rgba[i + 2], frame.rgba[i + 3]]
+    }
+
+    fn red_rect_scene() -> Scene {
+        let mut s = Scene::new_project("t", 100, 100, 1000.0);
+        s.bgcolor = Color::parse("#FF000000").unwrap();
+        let mut el = Element::shape(1, "Rect", ".rect", 0.0, 1000.0);
+        el.transform.location.value = Value::Vec3([50.0, 50.0, 0.0]);
+        el.transform.scale.value = Value::Vec2([0.2, 0.2]); // 40x40 px
+        el.fill_color = Some(Track::fixed(Value::Color(Color::parse("#FFFF0000").unwrap())));
+        s.add_element(el);
+        s
+    }
+
+    #[test]
+    fn renders_shape_at_transformed_position() {
+        let s = red_rect_scene();
+        let f = render_frame(&s, 0.0, 100, 100);
+        let center = pixel(&f, 50, 50);
+        assert_eq!(center, [255, 0, 0, 255], "center must be red");
+        assert_eq!(pixel(&f, 5, 5), [0, 0, 0, 255], "corner is background");
+        assert_eq!(pixel(&f, 32, 32), [255, 0, 0, 255], "inside 40x40 box");
+        assert_eq!(pixel(&f, 28, 50), [0, 0, 0, 255], "outside box");
+        // Anti-aliased edge pixel between box edge (30.0) and inside.
+        assert_eq!(f.report.rendered_elements, 1);
+    }
+
+    #[test]
+    fn keyframed_transform_and_opacity_reach_pixels() {
+        let mut s = red_rect_scene();
+        let el = s.element_mut(1).unwrap();
+        el.transform.location = Track::animated(vec![
+            Keyframe { t: 0.0, value: Value::Vec3([25.0, 50.0, 0.0]), easing: Easing::Linear },
+            Keyframe { t: 1.0, value: Value::Vec3([75.0, 50.0, 0.0]), easing: Easing::Linear },
+        ]);
+        el.transform.opacity = Track::animated(vec![
+            Keyframe { t: 0.0, value: Value::Float(1.0), easing: Easing::Linear },
+            Keyframe { t: 1.0, value: Value::Float(0.0), easing: Easing::Linear },
+        ]);
+        let start = render_frame(&s, 0.0, 100, 100);
+        let mid = render_frame(&s, 500.0, 100, 100);
+        let end = render_frame(&s, 1000.0, 100, 100);
+        assert_eq!(pixel(&start, 25, 50), [255, 0, 0, 255]);
+        assert_eq!(pixel(&start, 75, 50), [0, 0, 0, 255]);
+        assert_eq!(pixel(&end, 75, 50), [0, 0, 0, 255], "opacity 0 at the end");
+        assert_eq!(pixel(&mid, 50, 50), [128, 0, 0, 255], "halfway position, opacity 0.5");
+    }
+
+    #[test]
+    fn easing_curve_changes_rendered_position() {
+        let mut a = red_rect_scene();
+        a.element_mut(1).unwrap().transform.location = Track::animated(vec![
+            Keyframe { t: 0.0, value: Value::Vec3([10.0, 50.0, 0.0]), easing: Easing::Linear },
+            Keyframe { t: 1.0, value: Value::Vec3([90.0, 50.0, 0.0]), easing: Easing::Linear },
+        ]);
+        let mut b = red_rect_scene();
+        b.element_mut(1).unwrap().transform.location = Track::animated(vec![
+            Keyframe { t: 0.0, value: Value::Vec3([10.0, 50.0, 0.0]), easing: Easing::CubicBezier(0.25, 0.1, 0.25, 1.0) },
+            Keyframe { t: 1.0, value: Value::Vec3([90.0, 50.0, 0.0]), easing: Easing::Linear },
+        ]);
+        let fa = render_frame(&a, 500.0, 100, 100);
+        let fb = render_frame(&b, 500.0, 100, 100);
+        // Linear centre x = 50; eased centre x = 10 + 80*0.8024 ≈ 74.
+        assert_eq!(pixel(&fa, 50, 50), [255, 0, 0, 255]);
+        assert_eq!(pixel(&fa, 74, 50), [0, 0, 0, 255]);
+        assert_eq!(pixel(&fb, 74, 50), [255, 0, 0, 255]);
+        assert_ne!(fa.rgba, fb.rgba);
+    }
+
+    #[test]
+    fn z_order_and_blend_mode_affect_compositing() {
+        let mut s = Scene::new_project("t", 100, 100, 1000.0);
+        s.bgcolor = Color::parse("#FFFFFFFF").unwrap();
+        let mut lower = Element::shape(1, "lower", ".rect", 0.0, 1000.0);
+        lower.transform.location.value = Value::Vec3([50.0, 50.0, 0.0]);
+        lower.transform.scale.value = Value::Vec2([0.3, 0.3]);
+        lower.fill_color = Some(Track::fixed(Value::Color(Color::rgba(1.0, 0.0, 0.0, 1.0))));
+        s.add_element(lower);
+        let mut upper = Element::shape(2, "upper", ".rect", 0.0, 1000.0);
+        upper.transform.location.value = Value::Vec3([50.0, 50.0, 0.0]);
+        upper.transform.scale.value = Value::Vec2([0.3, 0.3]);
+        upper.fill_color = Some(Track::fixed(Value::Color(Color::rgba(0.0, 0.0, 1.0, 1.0))));
+        s.add_element(upper);
+        let f = render_frame(&s, 0.0, 100, 100);
+        assert_eq!(pixel(&f, 50, 50), [0, 0, 255, 255], "upper layer covers lower");
+
+        // Blend the top (blue) layer with multiply over the red layer below: blue * red = black.
+        s.element_mut(2).unwrap().blending = Some(BlendMode::Multiply);
+        let f = render_frame(&s, 0.0, 100, 100);
+        assert_eq!(pixel(&f, 50, 50), [0, 0, 0, 255], "blue multiply red = black");
+        // White background multiplied by blue -> blue outside the red box; here boxes coincide,
+        // so check the un-blended area stays white.
+        assert_eq!(pixel(&f, 5, 5), [255, 255, 255, 255]);
+        // Reversing z-order puts the normal red layer on top again.
+        s.elements.reverse();
+        let f = render_frame(&s, 0.0, 100, 100);
+        assert_eq!(pixel(&f, 50, 50), [255, 0, 0, 255], "red normal over multiply blue");
+    }
+
+    #[test]
+    fn blur_effect_modifies_rendered_pixels() {
+        let mut s = red_rect_scene();
+        s.element_mut(1).unwrap().effects.push(
+            EffectInstance::new("com.alightcreative.effects.gaussianblur")
+                .with("strength", PropType::Float, Value::Float(0.3)),
+        );
+        let f = render_frame(&s, 0.0, 100, 100);
+        // Without blur x=28 is background (box edge is at 30); blur spreads red into it.
+        let p = pixel(&f, 28, 50);
+        assert!(p[0] > 10, "blur should bleed red into neighbouring pixel: {p:?}");
+        assert!(f.report.unimplemented_effects.is_empty());
+    }
+
+    #[test]
+    fn unimplemented_effect_is_reported() {
+        let mut s = red_rect_scene();
+        s.element_mut(1).unwrap().effects.push(EffectInstance::new("com.alightcreative.effects.twirl"));
+        let f = render_frame(&s, 0.0, 100, 100);
+        assert_eq!(f.report.unimplemented_effects, vec!["com.alightcreative.effects.twirl".to_string()]);
+    }
+
+    #[test]
+    fn copy_background_masks_lift() {
+        // A full-frame rect with lift(fill=0) and invert should invert the composite below.
+        let mut s = red_rect_scene();
+        let mut grade = Element::shape(2, "Grade", ".rect", 0.0, 1000.0);
+        grade.transform.location.value = Value::Vec3([50.0, 50.0, 0.0]);
+        grade.transform.scale.value = Value::Vec2([0.5, 0.5]); // 100x100 covers canvas
+        grade.effects.push(EffectInstance::new("com.alightcreative.effects.lift").with("fill", PropType::Float, Value::Float(0.0)));
+        grade.effects.push(EffectInstance::new("com.alightcreative.effects.invert"));
+        s.add_element(grade);
+        let f = render_frame(&s, 0.0, 100, 100);
+        assert_eq!(pixel(&f, 50, 50), [0, 255, 255, 255], "red inverted to cyan");
+        assert_eq!(pixel(&f, 5, 5), [255, 255, 255, 255], "black background inverted to white");
+    }
+
+    #[test]
+    fn parent_transform_moves_child() {
+        let mut s = red_rect_scene();
+        // Parent null moves by +20 in x; child location was 50 -> 70.
+        let mut parent = Element::null_object(2, "Null", 0.0, 1000.0);
+        parent.transform.location.value = Value::Vec3([20.0, 0.0, 0.0]);
+        s.add_element(parent);
+        s.element_mut(1).unwrap().parent = Some(2);
+        let f = render_frame(&s, 0.0, 100, 100);
+        assert_eq!(pixel(&f, 70, 50), [255, 0, 0, 255], "child moved by parent");
+        assert_eq!(pixel(&f, 30, 50), [0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn gradient_fill_and_text_render() {
+        let mut s = Scene::new_project("t", 100, 100, 1000.0);
+        s.bgcolor = Color::parse("#FF000000").unwrap();
+        let mut el = Element::shape(1, "G", ".rect", 0.0, 1000.0);
+        el.fill_type = Some("gradient".into());
+        el.transform.location.value = Value::Vec3([50.0, 50.0, 0.0]);
+        el.transform.scale.value = Value::Vec2([0.5, 0.5]);
+        el.gradient = Some(Gradient {
+            kind: "linear".into(),
+            start_color: Color::rgba(1.0, 0.0, 0.0, 1.0),
+            end_color: Color::rgba(0.0, 0.0, 1.0, 1.0),
+            start: [0.0, 0.0],
+            end: [1.0, 0.0],
+            stops: vec![],
+        });
+        s.add_element(el);
+        let f = render_frame(&s, 0.0, 100, 100);
+        let left = pixel(&f, 5, 50);
+        let right = pixel(&f, 94, 50);
+        assert!(left[0] > left[2], "left is red-ish: {left:?}");
+        assert!(right[2] > right[0], "right is blue-ish: {right:?}");
+
+        let mut st = Scene::new_project("t", 100, 100, 1000.0);
+        st.bgcolor = Color::parse("#FF000000").unwrap();
+        let mut tx = Element::text(1, "T", "I", 0.0, 1000.0);
+        tx.transform.location.value = Value::Vec3([50.0, 50.0, 0.0]);
+        st.add_element(tx);
+        let f = render_frame(&st, 0.0, 100, 100);
+        let lit = f.rgba.chunks(4).filter(|p| p[0] > 128).count();
+        assert!(lit > 10, "text rasterised {lit} lit pixels");
+        assert!(f.report.warnings.is_empty(), "{:?}", f.report.warnings);
+    }
+
+    #[test]
+    fn png_output_has_valid_signature_and_size() {
+        let s = red_rect_scene();
+        let (png, report) = render_png(&s, 0.0, 64, 48).unwrap();
+        assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        assert!(png.len() > 100);
+        let dec = png::Decoder::new(std::io::Cursor::new(&png));
+        let reader = dec.read_info().unwrap();
+        assert_eq!((reader.info().width, reader.info().height), (64, 48));
+        assert_eq!(report.rendered_elements, 1);
+    }
+
+    #[test]
+    fn export_pipeline_produces_expected_frame_count() {
+        let s = red_rect_scene();
+        let frames = render_all_frames(&s, 10.0, 32, 32);
+        assert_eq!(frames.len(), 10);
+        assert_eq!(frames[0].0, 0.0);
+        assert_eq!(frames[9].1.rgba.len(), 32 * 32 * 4);
+    }
+}

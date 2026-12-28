@@ -1,0 +1,139 @@
+# Test report — 2026-12-28 (session 1)
+
+Environment: Ubuntu container, 2 vCPU, 4 GB RAM. Rust `rustc 1.101.0 (4fe83d837 2026-12-22)`,
+`cargo 1.101.0 (6b5fa479c 2026-12-16)` installed via rustup at `~/.cargo/bin`. No JDK,
+no Android SDK/NDK, no emulator (see PROGRESS.md Langkah 0).
+
+## 1. Rust unit tests
+
+Command:
+
+```bash
+cd engine && cargo test --workspace
+```
+
+Result (last run):
+
+```
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out   (rusone-jni)
+test result: ok. 53 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out  (rusone-core)
+test result: ok. 0 passed; 0 failed ...                                       (rusone-core bin/doc)
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out  (rusone-render)
+```
+
+Total: **74 passed, 0 failed**.
+
+Core test coverage (names):
+- `color`: `parses_aarrggbb`, `parses_lowercase_and_short_form`
+- `easing`: `cubic_bezier_reference_value` ((0.25,0.1,0.25,1.0) @ 0.5 = 0.8024),
+  `cubic_bezier_endpoints_and_identity`, `cubic_bezier_monotone_and_symmetric`,
+  `overshoot_bezier_is_allowed`, `parse_and_roundtrip`, `reversed_and_step_easings`
+- `value`: `parses_each_type`, `roundtrips_through_xml_form`
+- `keyframe`: `static_track_returns_value`, `linear_interpolation_and_clamping`,
+  `easing_changes_the_interpolated_value`, `vec2_interpolates_per_component`,
+  `add_edit_move_remove_keyframe`, `validate_accepts_unsorted_like_real_presets_and_evaluates_in_time_order`
+- `transform`: `identity_matrix`, `translation_scale_rotation`, `pivot_is_fixed_point`,
+  `invert_roundtrip`, `keyframed_opacity_evaluates_over_normalised_time`
+- `blend`: `all_modes_have_stable_ids`, `separable_formulas`, `non_separable_modes`,
+  `normal_compositing_is_plain_alpha_over`, `multiply_over_white_keeps_source`,
+  `clipping_mask_restricts_to_backdrop_alpha`
+- `model`: `new_project_uses_reference_defaults`, `ids_and_numbered_labels`,
+  `validation_catches_bad_data`, `ffver_upgrades_for_speed_maps_and_presets`
+- `catalog`: `catalog_counts_match_reference_assets` (315 effects, 20 shapes),
+  `known_effects_and_params_are_present`, `effect_ids_are_unique`, `shapes_have_expected_templates`
+- `eval`: `frame_times_cover_duration`, `visibility_respects_time_window`, `summary_json_lists_elements`
+- `xml`: `parses_minimal_scene_from_reference_docs`, `parses_effects_keyframes_and_easing`,
+  `write_then_parse_roundtrip`, `full_feature_roundtrip_is_stable`,
+  `unknown_attributes_and_children_survive_roundtrip`, `errors_are_explicit`,
+  `unknown_easing_falls_back_with_warning_and_unknown_blend_is_kept`,
+  `nested_embed_scene_roundtrips`
+- `edit`: `add_layers_and_assign_ids_and_labels`, `transform_edits_and_validation`,
+  `keyframes_on_transform_effect_and_shape`, `effects_blending_timing_reorder_and_delete`,
+  `ops_xml_roundtrip_through_project_format`
+- `lib`: `project_file_save_and_load_roundtrip` (5 layer kinds, keyframes on each,
+  effects on 2 layers, saved to disk, reloaded, compared equal), `normalize_is_idempotent`
+
+Render test coverage (names):
+- `effects`: `blur_spreads_alpha`, `brightness_and_contrast_change_pixels`,
+  `mosaic_averages_blocks`, `unknown_effect_is_reported_not_ignored`
+- `shapes`: `rect_and_circle_have_expected_bounds`, `star_alternates_radii`,
+  `poly_respects_side_count_and_plus_is_cross_shaped`, `moon_is_crescent`
+- `font`: `glyphs_exist_for_basic_text`, `text_layout_produces_pixels_and_wraps`
+- `lib`: `renders_shape_at_transformed_position`, `keyframed_transform_and_opacity_reach_pixels`,
+  `easing_curve_changes_rendered_position`, `z_order_and_blend_mode_affect_compositing`,
+  `blur_effect_modifies_rendered_pixels`, `unimplemented_effect_is_reported`,
+  `copy_background_masks_lift`, `parent_transform_moves_child`,
+  `gradient_fill_and_text_render`, `png_output_has_valid_signature_and_size`,
+  `export_pipeline_produces_expected_frame_count`
+
+## 2. Native library build (host)
+
+```bash
+cd engine && cargo build --workspace --release
+```
+
+Result: `Finished release profile` — produced `target/release/librusone_jni.so` (1,465,904
+bytes) and `target/release/rusone` (1,345,552 bytes). This is an x86_64 Linux build; the
+Android `.so` files are built by CI with cargo-ndk (not run yet).
+
+## 3. CLI end-to-end run
+
+```bash
+R=engine/target/release/rusone
+$R info examples/demo.xml
+$R roundtrip examples/demo.xml examples/demo-roundtrip.xml
+$R render examples/demo.xml 0    examples/render_0000.png 270 480
+$R render examples/demo.xml 1000 examples/render_1000.png 270 480
+$R render examples/demo.xml 2000 examples/render_2000.png 270 480
+```
+
+Observed output:
+
+```
+{"title":"Demo 5 Layers", ...,"elements":[5 elements: 3 shape, 1 text, 1 nullobj; 2 animated; 2 with effects]}
+roundtrip ok: 3970 bytes, 5 elements
+wrote examples/render_0000.png (19396 bytes, 270x480) rendered_elements=3 unimplemented=[] approximate=[] warnings=[]
+wrote examples/render_1000.png (37332 bytes, 270x480) rendered_elements=4 unimplemented=[] approximate=[] warnings=["element 4: custom font 'googlefonts?name=Roboto&weight=400' not supported; using built-in bitmap font"]
+wrote examples/render_2000.png (26071 bytes, 270x480) rendered_elements=4 unimplemented=[] approximate=[] warnings=[...]
+```
+
+PNG headers checked with Python: valid `\x89PNG\r\n\x1a\n` signature, IHDR 270x480 for
+all three. `examples/render_1000.png` was opened and inspected: it shows the blue-grey
+background, the blurred orange rotated rectangle, the radial-gradient red circle (child
+of the null object), the cyan star and the bitmap text "RUSTONE MOTION".
+
+`examples/demo.xml` contains 5 layers (rect with keyframed rotation + keyframed blur,
+star with keyframed eased location + opacity + brightness/contrast, circle with radial
+gradient parented to a null, text with fade-in, null object) — the validation scenario
+from the brief at engine level.
+
+## 4. NOT run (explicitly)
+
+- Gradle build / Kotlin compile: no JDK, no Android SDK in this VM. Status: BELUM DITES.
+- Android unit tests: none written.
+- Instrumentation tests on Android 8 / latest emulator: not written, not run.
+- APK signing / `apksigner verify` / SHA-256 of an APK: not run (no APK).
+- GitHub Actions workflow: not run (repo not pushed).
+- ~~Parsing the 13 real preset XML files~~ — RUN: see section 5.
+- MP4 / GIF export validation: not implemented.
+- Import of a real Alight Motion export: BLOCKED (no APK).
+
+## 5. Reference corpus parse (real XML from the reference APK decompile)
+
+```bash
+R=engine/target/release/rusone
+for f in reference/am-docs/decompiled_apk/assets/effects/presets/*.xml; do $R info "$f" >/dev/null; done
+for f in reference/am-xml-schema/examples/scenes/*.xml; do $R info "$f" >/dev/null; done
+```
+
+First run: `presets parsed ok=2 fail=11` — failures like
+`element 4 effect com.alightcreative.effects.ominodiff param steps: keyframe times must be strictly increasing (0.478 then -0.015508)`.
+Root cause: the community docs claim strictly increasing keyframe `t`, but real files
+store unsorted (and slightly negative) times. Fix: `Track::validate` checks only finite
+`t`; `Track::evaluate` uses a time-sorted view; file order is kept. Test
+`validate_accepts_unsorted_like_real_presets_and_evaluates_in_time_order` added.
+
+Second run: **`presets parsed ok=13 fail=0`**, **`example scenes parsed ok=6 fail=0`**.
+
+This proves the reader and validator accept the real preset format corpus. It does NOT
+prove that the reference app opens files we write (no APK available → BLOCKED).

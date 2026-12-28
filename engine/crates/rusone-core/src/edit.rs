@@ -1,0 +1,546 @@
+//! Editing operations on a `Scene`.
+//!
+//! The Android UI talks to the engine through these operations, serialised as JSON:
+//! `apply_op(&mut scene, &json!({ "op": "setTransform", "id": 1, ... }))`. Keeping scene
+//! mutation on the Rust side means the UI never re-implements scene logic and every
+//! operation is covered by Rust tests.
+
+use crate::blend::BlendMode;
+use crate::catalog;
+use crate::color::Color;
+use crate::easing::Easing;
+use crate::keyframe::Track;
+use crate::model::*;
+use crate::transform::Transform;
+use crate::value::{PropType, Value};
+use serde_json::Value as Json;
+
+fn jstr(j: &Json, key: &str) -> Option<String> {
+    match j.get(key) {
+        Some(Json::String(s)) => Some(s.clone()),
+        Some(Json::Number(n)) => Some(n.to_string()),
+        Some(Json::Bool(b)) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+fn jf32(j: &Json, key: &str) -> Option<f32> {
+    match j.get(key) {
+        Some(Json::Number(n)) => n.as_f64().map(|v| v as f32),
+        Some(Json::String(s)) => s.parse::<f32>().ok(),
+        _ => None,
+    }
+}
+
+fn jid(j: &Json) -> Result<i64, String> {
+    match j.get("id") {
+        Some(Json::Number(n)) => n.as_i64().ok_or_else(|| "id must be an integer".to_string()),
+        Some(Json::String(s)) => s.parse::<i64>().map_err(|_| format!("invalid id '{s}'")),
+        _ => Err("missing id".to_string()),
+    }
+}
+
+fn parse_value(ty: PropType, raw: &str) -> Result<Value, String> {
+    Value::parse(ty, raw)
+}
+
+/// Type of an effect parameter, from the catalogue definition.
+fn effect_param_type(effect_id: &str, param: &str) -> PropType {
+    if let Some(def) = catalog::effect(effect_id) {
+        if let Some(p) = def.param(param) {
+            return match p.tag.as_str() {
+                "switch" => PropType::Bool,
+                "color" => PropType::Color,
+                "point" | "hue-disc" => PropType::Vec2,
+                "xyz" => PropType::Vec3,
+                "orient" => PropType::Quat,
+                "texture" | "tip" => PropType::String,
+                _ => PropType::Float,
+            };
+        }
+    }
+    PropType::Float
+}
+
+fn shape_param_type(template: &str, param: &str) -> PropType {
+    let slug = template.trim_start_matches('.');
+    if let Some(def) = catalog::shape(slug) {
+        if let Some(p) = def.param(param) {
+            return match p.tag.as_str() {
+                "point" | "size" => PropType::Vec2,
+                "switch" => PropType::Bool,
+                _ => PropType::Float,
+            };
+        }
+    }
+    PropType::Float
+}
+
+fn transform_track<'a>(tf: &'a mut Transform, prop: &str) -> Result<(&'a mut Track, PropType), String> {
+    Ok(match prop {
+        "location" => (&mut tf.location, PropType::Vec3),
+        "pivot" | "anchor" => (&mut tf.pivot, PropType::Vec2),
+        "scale" => (&mut tf.scale, PropType::Vec2),
+        "skew" => (&mut tf.skew, PropType::Vec2),
+        "rotation" => (&mut tf.rotation, PropType::Float),
+        "opacity" => (&mut tf.opacity, PropType::Float),
+        other => return Err(format!("unknown transform property '{other}'")),
+    })
+}
+
+/// Apply one JSON edit operation in place.
+///
+/// Supported `op` values:
+/// `addShape`, `addText`, `addNull`, `delete`, `rename`, `setTransform`,
+/// `setBlending`, `setTiming`, `reorder`, `keyframe`, `keyframeRemove`,
+/// `effectAdd`, `effectRemove`, `effectParam`, `shapeParam`, `setFillColor`.
+pub fn apply_op(scene: &mut Scene, op: &Json) -> Result<String, String> {
+    let kind = op.get("op").and_then(|v| v.as_str()).ok_or_else(|| "missing 'op'".to_string())?;
+    match kind {
+        "addShape" => {
+            let template = jstr(op, "template").unwrap_or_else(|| ".rect".into());
+            let template = if template.starts_with('.') { template } else { format!(".{template}") };
+            let base = jstr(op, "baseName").unwrap_or_else(|| {
+                let slug = template.trim_start_matches('.');
+                let mut chars = slug.chars();
+                match chars.next() {
+                    Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+                    None => "Shape".into(),
+                }
+            });
+            let label = scene.numbered_label(&base);
+            let id = scene.next_id();
+            let mut el = Element::shape(id, &label, &template, 0.0, scene.total_time);
+            // Centre new shapes on the canvas.
+            el.transform.location.value = Value::Vec3([scene.width as f32 / 2.0, scene.height as f32 / 2.0, 0.0]);
+            // Catalogue defaults for template params.
+            if let Some(def) = catalog::shape(template.trim_start_matches('.')) {
+                if let ElementKind::Shape(sh) = &mut el.kind {
+                    for p in &def.params {
+                        if let Some(d) = &p.default {
+                            let ty = shape_param_type(&template, &p.id);
+                            if let Ok(v) = Value::parse(ty, d) {
+                                sh.params.push(Property::fixed(&p.id, ty, v));
+                            }
+                        }
+                    }
+                }
+            }
+            let id = scene.add_element(el);
+            Ok(id.to_string())
+        }
+        "addText" => {
+            let content = jstr(op, "content").unwrap_or_else(|| "Text".into());
+            let label = match jstr(op, "label") {
+                Some(l) => l,
+                None => scene.numbered_label("Text"),
+            };
+            let id = scene.next_id();
+            let mut el = Element::text(id, &label, &content, 0.0, scene.total_time);
+            el.transform.location.value = Value::Vec3([scene.width as f32 / 2.0, scene.height as f32 / 2.0, 0.0]);
+            if let ElementKind::Text(t) = &mut el.kind {
+                if let Some(sz) = jf32(op, "size") {
+                    t.size = sz;
+                }
+            }
+            let id = scene.add_element(el);
+            Ok(id.to_string())
+        }
+        "addNull" => {
+            let label = scene.numbered_label("Null");
+            let id = scene.next_id();
+            let el = Element::null_object(id, &label, 0.0, scene.total_time);
+            Ok(scene.add_element(el).to_string())
+        }
+        "delete" => {
+            let id = jid(op)?;
+            if scene.remove_element(id) {
+                Ok("ok".into())
+            } else {
+                Err(format!("no element with id {id}"))
+            }
+        }
+        "rename" => {
+            let id = jid(op)?;
+            let label = jstr(op, "label").ok_or_else(|| "missing label".to_string())?;
+            let el = scene.element_mut(id).ok_or_else(|| format!("no element with id {id}"))?;
+            el.label = Some(label);
+            Ok("ok".into())
+        }
+        "setTransform" => {
+            let id = jid(op)?;
+            let prop = jstr(op, "prop").ok_or_else(|| "missing prop".to_string())?;
+            let raw = jstr(op, "value").ok_or_else(|| "missing value".to_string())?;
+            let el = scene.element_mut(id).ok_or_else(|| format!("no element with id {id}"))?;
+            let (track, ty) = transform_track(&mut el.transform, &prop)?;
+            let v = parse_value(ty, &raw)?;
+            track.value = v;
+            Ok("ok".into())
+        }
+        "setFillColor" => {
+            let id = jid(op)?;
+            let raw = jstr(op, "value").ok_or_else(|| "missing value".to_string())?;
+            let c = Color::parse(&raw)?;
+            let el = scene.element_mut(id).ok_or_else(|| format!("no element with id {id}"))?;
+            match &mut el.fill_color {
+                Some(t) => t.value = Value::Color(c),
+                None => el.fill_color = Some(Track::fixed(Value::Color(c))),
+            }
+            Ok("ok".into())
+        }
+        "setBlending" => {
+            let id = jid(op)?;
+            let raw = jstr(op, "mode").unwrap_or_else(|| "normal".into());
+            let mode = BlendMode::parse(&raw).ok_or_else(|| format!("unknown blend mode '{raw}'"))?;
+            let el = scene.element_mut(id).ok_or_else(|| format!("no element with id {id}"))?;
+            el.blending = if mode == BlendMode::Normal { None } else { Some(mode) };
+            Ok("ok".into())
+        }
+        "setTiming" => {
+            let id = jid(op)?;
+            let el = scene.element_mut(id).ok_or_else(|| format!("no element with id {id}"))?;
+            if let Some(s) = jf32(op, "startTime") {
+                el.start_time = s;
+            }
+            if let Some(e) = jf32(op, "endTime") {
+                el.end_time = e;
+            }
+            if el.end_time <= el.start_time {
+                return Err("endTime must be greater than startTime".into());
+            }
+            Ok("ok".into())
+        }
+        "reorder" => {
+            let id = jid(op)?;
+            let to = jf32(op, "toIndex").ok_or_else(|| "missing toIndex".to_string())? as usize;
+            let from = scene
+                .elements
+                .iter()
+                .position(|e| e.id == id)
+                .ok_or_else(|| format!("no element with id {id}"))?;
+            let el = scene.elements.remove(from);
+            let to = to.min(scene.elements.len());
+            scene.elements.insert(to, el);
+            Ok(to.to_string())
+        }
+        "keyframe" => {
+            let id = jid(op)?;
+            let t = jf32(op, "t").ok_or_else(|| "missing keyframe time t".to_string())?;
+            if !(0.0..=1.0).contains(&t) {
+                return Err(format!("keyframe time t={t} out of range 0..1"));
+            }
+            let raw = jstr(op, "value").ok_or_else(|| "missing value".to_string())?;
+            let easing = match jstr(op, "easing") {
+                Some(e) => Easing::parse(&e)?,
+                None => Easing::Linear,
+            };
+            let target = op.get("target").ok_or_else(|| "missing target".to_string())?;
+            let kind = target.get("kind").and_then(|v| v.as_str()).unwrap_or("transform");
+            let param = target.get("param").and_then(|v| v.as_str()).ok_or_else(|| "missing target.param".to_string())?;
+            let el = scene.element_mut(id).ok_or_else(|| format!("no element with id {id}"))?;
+            match kind {
+                "transform" => {
+                    let (track, ty) = transform_track(&mut el.transform, param)?;
+                    let v = parse_value(ty, &raw)?;
+                    track.set_keyframe(t, v, easing);
+                }
+                "effect" => {
+                    let fx_id = target.get("effect").and_then(|v| v.as_str()).ok_or_else(|| "missing target.effect".to_string())?;
+                    let fx = el
+                        .effects
+                        .iter_mut()
+                        .find(|f| f.id == fx_id)
+                        .ok_or_else(|| format!("element {id} has no effect {fx_id}"))?;
+                    let ty = fx
+                        .param(param)
+                        .map(|p| p.ty)
+                        .unwrap_or_else(|| effect_param_type(fx_id, param));
+                    let v = parse_value(ty, &raw)?;
+                    match fx.properties.iter_mut().find(|p| p.name == param) {
+                        Some(p) => p.track.set_keyframe(t, v, easing),
+                        None => {
+                            let mut track = Track::fixed(v.clone());
+                            track.set_keyframe(t, v, easing);
+                            fx.properties.push(Property { name: param.to_string(), ty, track });
+                        }
+                    }
+                }
+                "shape" => {
+                    let template = match &el.kind {
+                        ElementKind::Shape(sh) => sh.template.clone().unwrap_or_default(),
+                        _ => String::new(),
+                    };
+                    match &mut el.kind {
+                        ElementKind::Shape(sh) => {
+                            let ty = sh
+                                .params
+                                .iter()
+                                .find(|p| p.name == param)
+                                .map(|p| p.ty)
+                                .unwrap_or_else(|| shape_param_type(&template, param));
+                            let v = parse_value(ty, &raw)?;
+                            match sh.params.iter_mut().find(|p| p.name == param) {
+                                Some(p) => p.track.set_keyframe(t, v, easing),
+                                None => {
+                                    let mut track = Track::fixed(v.clone());
+                                    track.set_keyframe(t, v, easing);
+                                    sh.params.push(Property { name: param.to_string(), ty, track });
+                                }
+                            }
+                        }
+                        _ => return Err(format!("element {id} is not a shape")),
+                    }
+                }
+                other => return Err(format!("unknown keyframe target kind '{other}'")),
+            }
+            Ok("ok".into())
+        }
+        "keyframeRemove" => {
+            let id = jid(op)?;
+            let t = jf32(op, "t").ok_or_else(|| "missing keyframe time t".to_string())?;
+            let target = op.get("target").ok_or_else(|| "missing target".to_string())?;
+            let kind = target.get("kind").and_then(|v| v.as_str()).unwrap_or("transform");
+            let param = target.get("param").and_then(|v| v.as_str()).ok_or_else(|| "missing target.param".to_string())?;
+            let el = scene.element_mut(id).ok_or_else(|| format!("no element with id {id}"))?;
+            let track = match kind {
+                "transform" => transform_track(&mut el.transform, param)?.0,
+                "effect" => {
+                    let fx_id = target.get("effect").and_then(|v| v.as_str()).ok_or_else(|| "missing target.effect".to_string())?;
+                    let fx = el.effects.iter_mut().find(|f| f.id == fx_id).ok_or_else(|| format!("element {id} has no effect {fx_id}"))?;
+                    &mut fx
+                        .properties
+                        .iter_mut()
+                        .find(|p| p.name == param)
+                        .ok_or_else(|| format!("effect {fx_id} has no param {param}"))?
+                        .track
+                }
+                "shape" => match &mut el.kind {
+                    ElementKind::Shape(sh) => &mut sh
+                        .params
+                        .iter_mut()
+                        .find(|p| p.name == param)
+                        .ok_or_else(|| format!("shape has no param {param}"))?
+                        .track,
+                    _ => return Err(format!("element {id} is not a shape")),
+                },
+                other => return Err(format!("unknown keyframe target kind '{other}'")),
+            };
+            if track.remove_keyframe(t) {
+                Ok("ok".into())
+            } else {
+                Err(format!("no keyframe at t={t}"))
+            }
+        }
+        "effectAdd" => {
+            let id = jid(op)?;
+            let fx_id = jstr(op, "effect").ok_or_else(|| "missing effect id".to_string())?;
+            let def = catalog::effect(&fx_id).ok_or_else(|| format!("unknown effect '{fx_id}'"))?;
+            let el = scene.element_mut(id).ok_or_else(|| format!("no element with id {id}"))?;
+            if el.effects.iter().any(|f| f.id == fx_id) {
+                return Err(format!("effect {fx_id} is already on element {id}"));
+            }
+            let mut fx = EffectInstance::new(fx_id.clone());
+            for p in &def.params {
+                if let Some(d) = &p.default {
+                    let ty = effect_param_type(&fx_id, &p.id);
+                    if let Ok(v) = Value::parse(ty, d) {
+                        fx.properties.push(Property::fixed(&p.id, ty, v));
+                    }
+                }
+            }
+            el.effects.push(fx);
+            Ok("ok".into())
+        }
+        "effectRemove" => {
+            let id = jid(op)?;
+            let fx_id = jstr(op, "effect").ok_or_else(|| "missing effect id".to_string())?;
+            let el = scene.element_mut(id).ok_or_else(|| format!("no element with id {id}"))?;
+            let before = el.effects.len();
+            el.effects.retain(|f| f.id != fx_id);
+            if el.effects.len() == before {
+                return Err(format!("element {id} has no effect {fx_id}"));
+            }
+            Ok("ok".into())
+        }
+        "effectParam" => {
+            let id = jid(op)?;
+            let fx_id = jstr(op, "effect").ok_or_else(|| "missing effect id".to_string())?;
+            let param = jstr(op, "param").ok_or_else(|| "missing param".to_string())?;
+            let raw = jstr(op, "value").ok_or_else(|| "missing value".to_string())?;
+            let el = scene.element_mut(id).ok_or_else(|| format!("no element with id {id}"))?;
+            let fx = el.effects.iter_mut().find(|f| f.id == fx_id).ok_or_else(|| format!("element {id} has no effect {fx_id}"))?;
+            let ty = fx.param(&param).map(|p| p.ty).unwrap_or_else(|| effect_param_type(&fx_id, &param));
+            let v = parse_value(ty, &raw)?;
+            match fx.properties.iter_mut().find(|p| p.name == param) {
+                Some(p) => p.track.value = v,
+                None => fx.properties.push(Property::fixed(&param, ty, v)),
+            }
+            Ok("ok".into())
+        }
+        "shapeParam" => {
+            let id = jid(op)?;
+            let param = jstr(op, "param").ok_or_else(|| "missing param".to_string())?;
+            let raw = jstr(op, "value").ok_or_else(|| "missing value".to_string())?;
+            let el = scene.element_mut(id).ok_or_else(|| format!("no element with id {id}"))?;
+            let template = match &el.kind {
+                ElementKind::Shape(sh) => sh.template.clone().unwrap_or_default(),
+                _ => return Err(format!("element {id} is not a shape")),
+            };
+            let ty = shape_param_type(&template, &param);
+            let v = parse_value(ty, &raw)?;
+            if let ElementKind::Shape(sh) = &mut el.kind {
+                match sh.params.iter_mut().find(|p| p.name == param) {
+                    Some(p) => p.track.value = v,
+                    None => sh.params.push(Property::fixed(&param, ty, v)),
+                }
+            }
+            Ok("ok".into())
+        }
+        other => Err(format!("unknown op '{other}'")),
+    }
+}
+
+/// Apply a batch of operations. Stops at the first error and reports which one failed.
+pub fn apply_ops(scene: &mut Scene, ops: &[Json]) -> Result<(), String> {
+    for (i, op) in ops.iter().enumerate() {
+        apply_op(scene, op).map_err(|e| format!("op #{i}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Apply a JSON array of operations to a project XML document, returning the new XML.
+pub fn apply_ops_xml(xml: &str, ops_json: &str) -> Result<String, String> {
+    let mut scene = crate::xml::parse_scene(xml)?;
+    let ops: Json = serde_json::from_str(ops_json).map_err(|e| format!("invalid ops JSON: {e}"))?;
+    let list = match ops {
+        Json::Array(a) => a,
+        obj @ Json::Object(_) => vec![obj],
+        _ => return Err("ops JSON must be an object or an array of objects".into()),
+    };
+    apply_ops(&mut scene, &list)?;
+    scene.validate()?;
+    Ok(crate::xml::write_scene(&scene))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn scene() -> Scene {
+        Scene::new_project("Edit Test", 1080, 1920, 4000.0)
+    }
+
+    #[test]
+    fn add_layers_and_assign_ids_and_labels() {
+        let mut s = scene();
+        assert_eq!(apply_op(&mut s, &json!({"op":"addShape","template":".rect"})).unwrap(), "1");
+        assert_eq!(apply_op(&mut s, &json!({"op":"addShape","template":"circle"})).unwrap(), "2");
+        assert_eq!(apply_op(&mut s, &json!({"op":"addText","content":"Hello"})).unwrap(), "3");
+        assert_eq!(apply_op(&mut s, &json!({"op":"addNull"})).unwrap(), "4");
+        let labels: Vec<&str> = s.elements.iter().map(|e| e.label.as_deref().unwrap()).collect();
+        assert_eq!(labels, vec!["Rect 1", "Circle 1", "Text 1", "Null 1"]);
+        assert_eq!(s.elements[0].transform.location.value, Value::Vec3([540.0, 960.0, 0.0]));
+        // Shape template defaults come from the catalog (rect size 100,100).
+        match &s.elements[0].kind {
+            ElementKind::Shape(sh) => {
+                assert_eq!(sh.params.iter().find(|p| p.name == "size").unwrap().track.value, Value::Vec2([100.0, 100.0]));
+            }
+            _ => panic!(),
+        }
+        s.validate().unwrap();
+    }
+
+    #[test]
+    fn transform_edits_and_validation() {
+        let mut s = scene();
+        let id = apply_op(&mut s, &json!({"op":"addShape","template":".rect"})).unwrap().parse::<i64>().unwrap();
+        apply_op(&mut s, &json!({"op":"setTransform","id":id,"prop":"location","value":"120,340,0"})).unwrap();
+        apply_op(&mut s, &json!({"op":"setTransform","id":id,"prop":"opacity","value":"0.5"})).unwrap();
+        apply_op(&mut s, &json!({"op":"setTransform","id":id,"prop":"scale","value":"2,2"})).unwrap();
+        apply_op(&mut s, &json!({"op":"setTransform","id":id,"prop":"rotation","value":"45"})).unwrap();
+        let el = s.element(id).unwrap();
+        assert_eq!(el.transform.location.value, Value::Vec3([120.0, 340.0, 0.0]));
+        assert_eq!(el.transform.opacity.value, Value::Float(0.5));
+        assert!(apply_op(&mut s, &json!({"op":"setTransform","id":id,"prop":"location","value":"bad"})).is_err());
+        assert!(apply_op(&mut s, &json!({"op":"setTransform","id":id,"prop":"colour","value":"1"})).is_err());
+        assert!(apply_op(&mut s, &json!({"op":"setTransform","id":99,"prop":"opacity","value":"1"})).is_err());
+    }
+
+    #[test]
+    fn keyframes_on_transform_effect_and_shape() {
+        let mut s = scene();
+        let id = apply_op(&mut s, &json!({"op":"addShape","template":".star"})).unwrap().parse::<i64>().unwrap();
+        apply_op(&mut s, &json!({"op":"effectAdd","id":id,"effect":"com.alightcreative.effects.gaussianblur"})).unwrap();
+        // Easing on a keyframe controls the segment INTO the next keyframe.
+        apply_op(&mut s, &json!({"op":"keyframe","id":id,"target":{"kind":"transform","param":"location"},"t":0.0,"value":"100,100,0","easing":"cubicBezier 0.42 0.0 0.58 1.0"})).unwrap();
+        apply_op(&mut s, &json!({"op":"keyframe","id":id,"target":{"kind":"transform","param":"location"},"t":1.0,"value":"900,900,0","easing":"linear"})).unwrap();
+        apply_op(&mut s, &json!({"op":"keyframe","id":id,"target":{"kind":"effect","effect":"com.alightcreative.effects.gaussianblur","param":"strength"},"t":0.5,"value":"0.5"})).unwrap();
+        apply_op(&mut s, &json!({"op":"keyframe","id":id,"target":{"kind":"shape","param":"outerRadius"},"t":0.0,"value":"100"})).unwrap();
+        apply_op(&mut s, &json!({"op":"keyframe","id":id,"target":{"kind":"shape","param":"outerRadius"},"t":1.0,"value":"200"})).unwrap();
+        let el = s.element(id).unwrap();
+        assert_eq!(el.transform.location.keyframes.len(), 2);
+        assert_eq!(el.transform.location.keyframes[0].easing, Easing::CubicBezier(0.42, 0.0, 0.58, 1.0));
+        assert_eq!(el.effects[0].param("strength").unwrap().track.evaluate(0.5).as_f32(), 0.5);
+        // Ease-in-out at 0.5 gives 0.5 progress for a symmetric curve.
+        let mid = el.transform.location.evaluate(0.5).as_vec3();
+        assert!((mid[0] - 500.0).abs() < 1.0, "{mid:?}");
+        apply_op(&mut s, &json!({"op":"keyframeRemove","id":id,"target":{"kind":"shape","param":"outerRadius"},"t":1.0})).unwrap();
+        match &s.element(id).unwrap().kind {
+            ElementKind::Shape(sh) => {
+                assert_eq!(sh.params.iter().find(|p| p.name == "outerRadius").unwrap().track.keyframes.len(), 1)
+            }
+            _ => panic!(),
+        }
+        assert!(apply_op(&mut s, &json!({"op":"keyframe","id":id,"target":{"kind":"transform","param":"location"},"t":2.0,"value":"0,0,0"})).is_err());
+        s.validate().unwrap();
+    }
+
+    #[test]
+    fn effects_blending_timing_reorder_and_delete() {
+        let mut s = scene();
+        let a = apply_op(&mut s, &json!({"op":"addShape","template":".rect"})).unwrap().parse::<i64>().unwrap();
+        let b = apply_op(&mut s, &json!({"op":"addShape","template":".circle"})).unwrap().parse::<i64>().unwrap();
+        apply_op(&mut s, &json!({"op":"effectAdd","id":a,"effect":"com.alightcreative.effects.brightcont2"})).unwrap();
+        assert!(apply_op(&mut s, &json!({"op":"effectAdd","id":a,"effect":"com.alightcreative.effects.brightcont2"})).is_err(), "duplicate effect");
+        assert!(apply_op(&mut s, &json!({"op":"effectAdd","id":a,"effect":"com.alightcreative.nope"})).is_err());
+        apply_op(&mut s, &json!({"op":"effectParam","id":a,"effect":"com.alightcreative.effects.brightcont2","param":"brightness","value":"0.3"})).unwrap();
+        assert_eq!(s.element(a).unwrap().effects[0].param("brightness").unwrap().track.value, Value::Float(0.3));
+        apply_op(&mut s, &json!({"op":"effectRemove","id":a,"effect":"com.alightcreative.effects.brightcont2"})).unwrap();
+        assert!(s.element(a).unwrap().effects.is_empty());
+
+        apply_op(&mut s, &json!({"op":"setBlending","id":b,"mode":"screen"})).unwrap();
+        assert_eq!(s.element(b).unwrap().blending, Some(BlendMode::Screen));
+        assert!(apply_op(&mut s, &json!({"op":"setBlending","id":b,"mode":"nope"})).is_err());
+
+        apply_op(&mut s, &json!({"op":"setTiming","id":b,"startTime":500,"endTime":1500})).unwrap();
+        assert_eq!(s.element(b).unwrap().start_time, 500.0);
+        assert!(apply_op(&mut s, &json!({"op":"setTiming","id":b,"startTime":2000,"endTime":1500})).is_err());
+
+        apply_op(&mut s, &json!({"op":"reorder","id":a,"toIndex":1})).unwrap();
+        assert_eq!(s.elements[0].id, b);
+        assert_eq!(s.elements[1].id, a);
+
+        apply_op(&mut s, &json!({"op":"delete","id":b})).unwrap();
+        assert_eq!(s.elements.len(), 1);
+        assert!(apply_op(&mut s, &json!({"op":"delete","id":b})).is_err());
+    }
+
+    #[test]
+    fn ops_xml_roundtrip_through_project_format() {
+        let xml = crate::xml::write_scene(&scene());
+        let ops = json!([
+            {"op":"addShape","template":".star"},
+            {"op":"addText","content":"Hi"},
+            {"op":"setFillColor","id":1,"value":"#FF00FF00"},
+            {"op":"effectAdd","id":1,"effect":"com.alightcreative.effects.gaussianblur"}
+        ]);
+        let out = apply_ops_xml(&xml, &ops.to_string()).unwrap();
+        let parsed = crate::xml::parse_scene(&out).unwrap();
+        assert_eq!(parsed.elements.len(), 2);
+        assert_eq!(parsed.elements[0].fill_color.as_ref().unwrap().value.as_color().to_hex(), "#FF00FF00");
+        assert_eq!(parsed.elements[0].effects[0].id, "com.alightcreative.effects.gaussianblur");
+        assert!(apply_ops_xml(&xml, "[{\"op\":\"delete\",\"id\":42}]").is_err());
+        assert!(apply_ops_xml("not xml", "[]").is_err());
+    }
+}

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original RustOne Motion icon: orange gear ring with a cyan/green "R" ribbon.
+     The 108x108 viewport follows the adaptive-icon foreground size; artwork stays
+     inside the 66dp safe zone (21..87). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Gear ring -->
+    <path
+        android:pathData="M54,27 a27,27 0 1,0 0.01,0 Z M54,33 a21,21 0 1,1 -0.01,0 Z"
+        android:fillColor="#FFE07A3C"
+        android:fillType="evenOdd" />
+
+    <!-- Gear teeth -->
+    <group android:rotation="0" android:pivotX="54" android:pivotY="54">
+        <path android:pathData="M50,21 h8 v8 h-8 Z" android:fillColor="#FFE07A3C" />
+    </group>
+    <group android:rotation="45" android:pivotX="54" android:pivotY="54">
+        <path android:pathData="M50,21 h8 v8 h-8 Z" android:fillColor="#FFE07A3C" />
+    </group>
+    <group android:rotation="90" android:pivotX="54" android:pivotY="54">
+        <path android:pathData="M50,21 h8 v8 h-8 Z" android:fillColor="#FFE07A3C" />
+    </group>
+    <group android:rotation="135" android:pivotX="54" android:pivotY="54">
+        <path android:pathData="M50,21 h8 v8 h-8 Z" android:fillColor="#FFE07A3C" />
+    </group>
+    <group android:rotation="180" android:pivotX="54" android:pivotY="54">
+        <path android:pathData="M50,21 h8 v8 h-8 Z" android:fillColor="#FFE07A3C" />
+    </group>
+    <group android:rotation="225" android:pivotX="54" android:pivotY="54">
+        <path android:pathData="M50,21 h8 v8 h-8 Z" android:fillColor="#FFE07A3C" />
+    </group>
+    <group android:rotation="270" android:pivotX="54" android:pivotY="54">
+        <path android:pathData="M50,21 h8 v8 h-8 Z" android:fillColor="#FFE07A3C" />
+    </group>
+    <group android:rotation="315" android:pivotX="54" android:pivotY="54">
+        <path android:pathData="M50,21 h8 v8 h-8 Z" android:fillColor="#FFE07A3C" />
+    </group>
+
+    <!-- "R" ribbon: cyan vertical + bowl, green diagonal leg -->
+    <path
+        android:pathData="M44,38 L44,70 L51,70 L51,58 L58,70 L66,70 L57,55 A11,11 0 0,0 59,38 L44,38 Z M51,44 L57,44 A5,5 0 0,1 57,54 L51,54 Z"
+        android:fillColor="#FF35C6F4"
+        android:fillType="evenOdd" />
+    <path
+        android:pathData="M54,57 L62,70 L68,70 L59,55 Z"
+        android:fillColor="#FF3EE08A" />
+</vector>

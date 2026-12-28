@@ -1,0 +1,150 @@
+# FITUR — Feature inventory and acceptance contract
+
+Status values: `JALAN` (works + tested with evidence), `BELUM DITES` (implemented, not
+executed/verified), `SEBAGIAN` (partly implemented), `BELUM` (not implemented),
+`BLOCKED` (cannot be done in the current environment, reason given).
+
+Evidence legend:
+- **T-core** = `cargo test --workspace --manifest-path engine/Cargo.toml` (see TEST_REPORT.md)
+- **T-cli** = `rusone` CLI commands in TEST_REPORT.md
+- **T-none** = no test exists yet
+
+Reference basis: `docs/REFERENCE_SOURCES.md`. Items known only from secondary sources are
+marked `UNVERIFIED`.
+
+## 1. Project system and file format
+
+| # | Feature | Status | Implementation | Evidence | Notes |
+|---|---------|--------|----------------|----------|-------|
+| 1 | Project model (title, size, export size, bgcolor, totalTime, fps, modifiedTime, amver, ffver, am, amplatform) | JALAN | `rusone-core/src/model.rs` | T-core `model::tests::new_project_uses_reference_defaults` | Defaults from reference `docs/authoring.md` |
+| 2 | Scene XML read (`<scene>`, media, bookmarks, 7 element tags) | JALAN | `rusone-core/src/xml.rs` | T-core `xml::tests::*` (9 tests), T-cli `info examples/demo.xml`; 13/13 preset XML files from the decompiled reference APK and 6/6 community example scenes parse with `rusone info` | Real presets forced a rule change: keyframe times may be unsorted (see PROJECT_FORMAT.md) |
+| 3 | Scene XML write (attribute order, 6-decimal numbers, `ffver` 106/107/108 rules) | JALAN | `rusone-core/src/xml.rs::write_scene` | T-core `write_then_parse_roundtrip`, `full_feature_roundtrip_is_stable`, `nested_embed_scene_roundtrips` | Byte-stable on second serialisation |
+| 4 | Unknown attributes / unknown children preserved (forward compatibility) | JALAN | `extra_attrs`, `extra_children` (`RawXml`) | T-core `unknown_attributes_and_children_survive_roundtrip` | Unknown *nested* children are preserved as empty elements only |
+| 5 | Project save / load through files with full state | JALAN (engine) | `rusone-core::save_project_file` / `load_project_file` | T-core `tests::project_file_save_and_load_roundtrip` (5 layers, keyframes, 2 effects) | Android storage layer (`ProjectStore.kt`) BELUM DITES |
+| 6 | Format versions 106 / 107 (preset) / 108 (multi-keyframe speedMap) | JALAN | `Scene::effective_ffver` | T-core `model::tests::ffver_upgrades_for_speed_maps_and_presets` | |
+| 7 | Validation (ids unique, parent links, keyframe order, time window) | JALAN | `Scene::validate`, errors surfaced as Java exceptions | T-core `model::tests::validation_catches_bad_data`, `xml::tests::errors_are_explicit` | |
+| 8 | Import a project exported by the real Alight Motion app | BLOCKED | — | — | Reference APK not obtainable (PROGRESS blocker 1). Format compatibility is "PARTIAL / UNVERIFIED" |
+
+## 2. Layers
+
+| # | Feature | Status | Implementation | Evidence | Notes |
+|---|---------|--------|----------------|----------|-------|
+| 9 | Shape layer (live template `s=".rect"`) | JALAN | `ElementKind::Shape`; 18 templates in `rusone-render/src/shapes.rs` | T-core `xml::tests::*`; T-core `shapes::tests::*`; T-cli render | `stamp`, `callout` use rectangle/rounded-rect approximation |
+| 10 | Text layer (`size`, `font`, `wrapWidth`, `align`, `<content>`) | SEBAGIAN | Parse/write JALAN; render with built-in 5x7 bitmap font | T-core `font::tests::*`, `renders…` tests, T-cli render | Custom / Google Fonts not supported (warning emitted). Lowercase maps to uppercase |
+| 11 | Null object layer + parenting | SEBAGIAN | Parse/write + parent matrix composition | T-core `parent_transform_moves_child` | Parent chain cycle-safe; no parent UI picker yet |
+| 12 | Drawing layer (freehand strokes) | SEBAGIAN | Parse/write strokes; renders stroke quads | T-core roundtrip test | No drawing tool UI |
+| 13 | Audio layer | SEBAGIAN | Parse/write (`src`, `gain`), `gain` track | T-core roundtrip test | No playback (BLOCKED on MediaCodec work) |
+| 14 | Camera layer | SEBAGIAN | Parse/write all documented camera attributes | T-core roundtrip test | Not used by renderer (2D renderer) |
+| 15 | Nested scene (`embedScene`) | SEBAGIAN | Parse/write recursively | T-core `nested_embed_scene_roundtrips` | Not rendered (warning emitted) |
+| 16 | Layer order (z-order), reorder | JALAN | `elements` order; `reorder` op | T-core `edit::tests::effects_blending_timing_reorder_and_delete`, `z_order_and_blend_mode_affect_compositing` | UI drag-and-drop not implemented; Up/Down buttons in UI (BELUM DITES) |
+| 17 | Layer timing (`startTime`, `endTime`), visibility window | JALAN | `Element::visible_at`, `local_time`, `setTiming` op | T-core `visibility_respects_time_window`, edit tests | Timeline bar drag-resize not implemented |
+| 18 | Layer visibility (`hidden`), clipping mask attribute | SEBAGIAN | `hidden` respected in renderer; `clippingMask` parsed/written only | T-core roundtrip | clippingMask rendering BELUM |
+| 19 | Layer naming / numbered labels | JALAN | `Scene::numbered_label` | T-core `ids_and_numbered_labels`, edit tests | |
+
+## 3. Animation
+
+| # | Feature | Status | Implementation | Evidence | Notes |
+|---|---------|--------|----------------|----------|-------|
+| 20 | Keyframe storage (`<kf t v e>`), normalised time | JALAN | `keyframe.rs` | T-core keyframe tests | t normalised 0..1 per real preset evidence |
+| 21 | Keyframe add / edit / delete / move | JALAN (engine) | `Track::set_keyframe`, `remove_keyframe`, `move_keyframe`; ops `keyframe`, `keyframeRemove` | T-core `add_edit_move_remove_keyframe`, edit tests | UI: add/remove at playhead (BELUM DITES); drag keyframe in UI BELUM |
+| 22 | Linear + cubic bezier easing | JALAN | `easing.rs::cubic_bezier` | T-core: `cubic_bezier_reference_value` (0.25,0.1,0.25,1 @0.5 = 0.8024), monotone/symmetry/overshoot tests | Newton + bisection |
+| 23 | Other easing classes (bounce, elasticStep, step, cyclic, reversed) | SEBAGIAN | Written from the documented class list; serialised forms UNVERIFIED | T-core `reversed_and_step_easings` | Untested against the real app |
+| 24 | Easing changes rendered output | JALAN | — | T-core render `easing_curve_changes_rendered_position` | |
+| 25 | Graph editor (curve editing UI) | BELUM | — | — | Prerequisite (editing arbitrary cubicBezier per keyframe) exists in engine: `keyframe` op accepts any `cubicBezier x1 y1 x2 y2` |
+| 26 | Speed map / time remap (`speedMap`, `speed`, `ffver` 108) | SEBAGIAN | Parse/write, ffver upgrade | T-core `ffver_upgrades_for_speed_maps_and_presets` | Not evaluated in renderer |
+
+## 4. Transform
+
+| # | Feature | Status | Implementation | Evidence | Notes |
+|---|---------|--------|----------------|----------|-------|
+| 27 | location / pivot / scale / skew / rotation / opacity, each keyable | JALAN | `transform.rs`, `Edit` ops `setTransform` | T-core transform tests, `keyframed_transform_and_opacity_reach_pixels` | Matrix order is our own convention (UNVERIFIED vs reference) |
+| 28 | 2D affine matrix, invert, pivot as fixed point | JALAN | `TransformValue::matrix`, `mat_mul`, `mat_invert` | T-core transform tests | |
+| 29 | Rotation anchor / anchor point | JALAN | pivot | T-core `pivot_is_fixed_point` | |
+
+## 5. Compositing, blending
+
+| # | Feature | Status | Implementation | Evidence | Notes |
+|---|---------|--------|----------------|----------|-------|
+| 30 | Alpha compositing (source-over), opacity | JALAN | `blend::composite`, `Layer::composite_over` | T-core blend/render tests | Straight-alpha buffers |
+| 31 | 29 blend mode ids parsed / written | JALAN | `blend.rs::BlendMode` | T-core `all_modes_have_stable_ids` | |
+| 32 | Blend mode pixel formulas | SEBAGIAN | W3C separable + non-separable formulas; 26 modes at pixel level | T-core `separable_formulas`, `non_separable_modes`, render `z_order_and_blend_mode…` | `soft-overlay` is an approximation (UNVERIFIED); mask/clipping/exclude handled as alpha restriction only |
+| 33 | Copy Background (`lift`, adjustment layers) | SEBAGIAN | `fill=0` path implemented in renderer; `fill` nonzero approximate | T-core `copy_background_masks_lift` | |
+| 34 | Masks (layer masks, clipping) | BELUM | `clippingMask` attribute preserved only | — | |
+
+## 6. Shapes and fills
+
+| # | Feature | Status | Implementation | Evidence | Notes |
+|---|---------|--------|----------------|----------|-------|
+| 35 | Shape template catalogue (20 from reference assets) | JALAN | `data/shape_catalog.json`, `catalog.rs` | T-core `catalog_counts_match_reference_assets`, `shapes_have_expected_templates` | |
+| 36 | Shape path generation | SEBAGIAN | 18 templates in `shapes.rs` (rect, roundrect+callout tail, circle, triangle, quad, penta, poly, star, multifoil, plus, line, wideline, arrow, pie, arc, moon, teardrop, stamp) | T-core `shapes::tests::*` | `stamp` perforations not modelled; `testshape` → rect |
+| 37 | Fill: solid color | JALAN | `fill_color` track | T-core render tests | |
+| 38 | Fill: gradient (linear/radial/sweep, optional stops) | JALAN (our mapping) | `GradientEval` | T-core `gradient_fill_and_text_render` | Gradient coordinate space is UNVERIFIED; multi-stop attribute names guessed from community notes |
+| 39 | Fill: media (image/video) | BELUM | — | — | |
+| 40 | Border / shadow / glow / path-stroke decorations | SEBAGIAN | Parse/write (attribute bag) | T-core roundtrip | Not rendered |
+| 41 | Shape parameters editable / animatable | JALAN (engine) | `shapeParam`, `keyframe {kind:"shape"}` | T-core edit tests | UI slider for shape params BELUM |
+
+## 7. Effects and shaders
+
+| # | Feature | Status | Implementation | Evidence | Notes |
+|---|---------|--------|----------------|----------|-------|
+| 42 | Effect catalogue (315 ids, categories, parameter definitions) | JALAN | `data/effect_catalog.json` (generated from decompiled assets) | T-core `catalog::tests::*` | Only metadata; no shader code |
+| 43 | Add / remove effect, set parameter, keyframe parameter (engine) | JALAN | `effectAdd`, `effectRemove`, `effectParam`, `keyframe {kind:"effect"}` | T-core edit tests | |
+| 44 | Effect execution in renderer | SEBAGIAN | 9 implemented + `lift` (special) + 1 approximate: gaussianblur, brightcont2, invert, exposure, mosaic, pixelate, sharpen, noise3, vignette, softglow (approx), lift | T-core effects tests + render tests | **11 of 315**. Remaining 304 are reported by the renderer in `unimplemented_effects` (never silently ignored) |
+| 45 | Parameter metadata for all effects | JALAN | `catalog.rs` | T-core | Defaults/ranges/tags available to UI |
+| 46 | Shader (GLSL/wgpu) pipeline | BELUM | — | — | CPU renderer only |
+
+## 8. Export, media
+
+| # | Feature | Status | Implementation | Evidence | Notes |
+|---|---------|--------|----------------|----------|-------|
+| 47 | PNG frame export | JALAN (engine) | `render_png` | T-core `png_output_has_valid_signature_and_size`, T-cli `render` → 3 real PNGs | Android "Export PNG" button BELUM DITES |
+| 48 | Frame sequence generation at fps | JALAN (engine) | `render_all_frames`, `eval::frame_times` | T-core `frame_times_cover_duration`, `export_pipeline_produces_expected_frame_count` | |
+| 49 | MP4 export (MediaCodec + MediaMuxer) | BELUM | — | — | Stack mandates MediaCodec/MediaMuxer, no FFmpeg |
+| 50 | GIF export | BELUM | — | — | |
+| 51 | Video import / decode / trim / sync | BELUM | — | — | |
+| 52 | Audio import / playback / export | BELUM | — | — | |
+
+## 9. Android app (Kotlin + Compose)
+
+All rows are **BELUM DITES**: code exists in `app/`, never compiled or run (no JDK/SDK
+here; CI not yet run).
+
+| # | Feature | Status | Implementation | Evidence | Notes |
+|---|---------|--------|----------------|----------|-------|
+| 53 | App shell, Material3 dark theme, navigation dashboard ↔ editor | BELUM DITES | `MainActivity.kt` | T-none | |
+| 54 | Project dashboard (create with name/size/duration/fps, open, delete) | BELUM DITES | `ui/DashboardScreen.kt` | T-none | |
+| 55 | Editor: preview, play/pause, time readout, undo/redo, save, export PNG | BELUM DITES | `ui/EditorScreen.kt`, `EditorViewModel.kt` | T-none | |
+| 56 | Timeline (layer bars, keyframe markers, playhead scrub) | BELUM DITES | `ui/EditorScreen.kt::Timeline` | T-none | Drag keyframe / resize layer / drag reorder BELUM |
+| 57 | Layers tab (add rect/circle/star/triangle/plus/text/null, select, reorder, delete) | BELUM DITES | `ui/EditorScreen.kt::LayersTab` | T-none | |
+| 58 | Inspector (position, opacity, scale, rotation sliders, keyframe buttons, timing, blend) | BELUM DITES | `ui/EditorScreen.kt::InspectorTab` | T-none | |
+| 59 | Effects tab (add from 315 catalogue with search, params, remove, keyframe param) | BELUM DITES | `ui/EditorScreen.kt::EffectsTab` | T-none | |
+| 60 | JNI bridge Kotlin ↔ Rust | BELUM DITES | `engine/RustEngine.kt`, `crates/rusone-jni` | JNI crate compiles on host (`cargo build --release -p rusone-jni`); no JVM call executed | |
+| 61 | App icon (original, inspired by supplied logo) | BELUM DITES | `res/drawable/ic_launcher_foreground.xml`, adaptive icon | Not rendered/viewed (no Android tooling) | |
+| 62 | Project storage on device (`ProjectStore`) | BELUM DITES | `engine/ProjectStore.kt` | T-none | |
+
+## 10. UI parity
+
+| # | Feature | Status | Evidence | Notes |
+|---|---------|--------|----------|-------|
+| 63 | Reference UI layout analysis | SEBAGIAN | `UI_REFERENCE.md` | Based on vendor/community docs; no screenshots or runtime access → coordinates UNVERIFIED |
+| 64 | UI matching reference layout/spacing/animation | BELUM | — | Needs reference APK + device testing |
+
+## Build / release
+
+| # | Feature | Status | Evidence | Notes |
+|---|---------|--------|----------|-------|
+| 65 | CI workflow (Rust tests, cargo-ndk, Gradle, apksigner, sha256, artifact, release) | BELUM DITES | `.github/workflows/android.yml` | Never executed |
+| 66 | APK build + signing + Release | BLOCKED | — | Needs Android toolchain (CI) + GitHub auth + signing secrets |
+
+## Counter
+
+Total tracked rows: 66.
+- **JALAN: 29** — rows 1, 2, 3, 4, 5, 6, 7, 9, 16, 17, 19, 20, 21, 22, 24, 27, 28, 29, 30, 31, 35, 37, 38, 41, 42, 43, 45, 47, 48
+- **SEBAGIAN: 15** — rows 10, 11, 12, 13, 14, 15, 18, 23, 26, 32, 33, 36, 40, 44, 63
+- **BELUM DITES: 11** — rows 53–62 (Android UI/app rows), 65 (CI workflow)
+- **BELUM: 9** — rows 25, 34, 39, 46, 49, 50, 51, 52, 64
+- **BLOCKED: 2** — rows 8, 66
+
+29 + 15 + 11 + 9 + 2 = 66. Progress: **29/66 = 43.9% JALAN** (engine-level features count
+as JALAN only where a passing test or CLI run exists; all Android UI rows are BELUM DITES
+until the app is actually built and run).

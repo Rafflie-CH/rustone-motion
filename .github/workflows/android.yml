@@ -1,0 +1,107 @@
+name: Android build
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  rust-tests:
+    name: Rust engine tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+      - name: cargo test
+        run: cargo test --workspace --manifest-path engine/Cargo.toml 2>&1 | tee rust-tests.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-tests-log
+          path: rust-tests.log
+
+  build-apk:
+    name: Build and sign APK
+    needs: rust-tests
+    runs-on: ubuntu-latest
+    env:
+      RUSONE_KEYSTORE_FILE: ${{ secrets.RUSONE_KEYSTORE_FILE && '/tmp/release.keystore' || '' }}
+      RUSONE_KEYSTORE_PASSWORD: ${{ secrets.RUSONE_KEYSTORE_PASSWORD }}
+      RUSONE_KEY_ALIAS: ${{ secrets.RUSONE_KEY_ALIAS }}
+      RUSONE_KEY_PASSWORD: ${{ secrets.RUSONE_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK and NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358 platform-tools'
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Build Rust engine for Android ABIs
+        run: |
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 \
+            -o app/src/main/jniLibs \
+            build --release -p rusone-jni --manifest-path engine/Cargo.toml
+          find app/src/main/jniLibs -type f -name '*.so' -exec ls -la {} \;
+
+      - name: Decode signing keystore (if configured)
+        if: ${{ env.RUSONE_KEYSTORE_FILE != '' }}
+        run: printf '%s' "${{ secrets.RUSONE_KEYSTORE_BASE64 }}" | base64 -d > /tmp/release.keystore
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Assemble release APK
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Verify APK signature
+        run: |
+          set -e
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -n1)
+          echo "APK=$APK" >> "$GITHUB_ENV"
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)
+          "$BT/apksigner" verify --verbose --print-certs "$APK" | tee apksigner.log
+          sha256sum "$APK" | tee apk.sha256
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rusone-motion-apk
+          path: |
+            app/build/outputs/apk/release/*.apk
+            apk.sha256
+            apksigner.log
+
+      - name: Publish GitHub Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            app/build/outputs/apk/release/*.apk
+            apk.sha256

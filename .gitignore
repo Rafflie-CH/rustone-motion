@@ -1,0 +1,25 @@
+# Rust build output
+engine/target/
+
+# Android / Gradle
+.gradle/
+app/build/
+build/
+local.properties
+*.iml
+.idea/
+app/src/main/jniLibs/
+
+# Signing material must never be committed
+*.keystore
+*.jks
+keystore.properties
+
+# Third-party reference checkouts (see docs/REFERENCE_SOURCES.md to re-fetch)
+reference/am-docs/
+reference/am-xml-schema/
+reference/logo.jpg
+
+# OS noise
+.DS_Store
+Thumbs.db

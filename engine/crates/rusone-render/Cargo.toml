@@ -1,0 +1,9 @@
+[package]
+name = "rusone-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rusone-core = { path = "../rusone-core" }
+png = "0.17"
