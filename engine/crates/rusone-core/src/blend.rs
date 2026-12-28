@@ -195,16 +195,38 @@ fn color_burn(cb: f32, cs: f32) -> f32 {
         clamp01(1.0 - (1.0 - cb) / cs)
     }
 }
+/// Soft light, ported from the reference shader `blend-soft-light.xml`:
+/// `t = step(0.5, top); t*(1-(1-bot)*(1-(top-0.5))) + (1-t)*(bot*(top+0.5))`.
 fn soft_light(cb: f32, cs: f32) -> f32 {
-    if cs <= 0.5 {
-        cb - (1.0 - 2.0 * cs) * cb * (1.0 - cb)
+    let bot = cb;
+    let top = cs;
+    if top >= 0.5 {
+        1.0 - (1.0 - bot) * (1.0 - (top - 0.5))
     } else {
-        let d = if cb <= 0.25 {
-            ((16.0 * cb - 12.0) * cb + 4.0) * cb
-        } else {
-            cb.sqrt()
-        };
-        cb + (2.0 * cs - 1.0) * (d - cb)
+        bot * (top + 0.5)
+    }
+}
+
+/// Vivid light, ported from the reference shader `blend-vivid-light.xml`.
+fn vivid_light(cb: f32, cs: f32) -> f32 {
+    let bot = cb;
+    let top = cs;
+    if top >= 0.5 {
+        1.0 - (1.0 - bot) * (2.0 * (top - 0.5))
+    } else {
+        bot * (1.0 - 2.0 * top)
+    }
+}
+
+/// Soft overlay (AM-specific), ported from the reference shader
+/// `blend-soft-overlay.xml`: `t = step(0.5, bot); t*(1-(1-bot)*(1-(top-0.5))) + (1-t)*(bot*(top+0.5))`.
+fn soft_overlay(cb: f32, cs: f32) -> f32 {
+    let bot = cb;
+    let top = cs;
+    if bot >= 0.5 {
+        1.0 - (1.0 - bot) * (1.0 - (top - 0.5))
+    } else {
+        bot * (top + 0.5)
     }
 }
 
@@ -233,13 +255,7 @@ fn separable(mode: BlendMode, cb: f32, cs: f32) -> f32 {
         }
         BlendMode::LinearBurn => cb + cs - 1.0,
         BlendMode::LinearDodge => cb + cs,
-        BlendMode::VividLight => {
-            if cs <= 0.5 {
-                color_burn(cb, 2.0 * cs)
-            } else {
-                color_dodge(cb, 2.0 * cs - 1.0)
-            }
-        }
+        BlendMode::VividLight => vivid_light(cb, cs),
         BlendMode::LinearLight => cb + 2.0 * cs - 1.0,
         BlendMode::PinLight => {
             if cs <= 0.5 {
@@ -248,8 +264,7 @@ fn separable(mode: BlendMode, cb: f32, cs: f32) -> f32 {
                 cb.max(2.0 * cs - 1.0)
             }
         }
-        // UNVERIFIED approximation: mean of overlay and linear light.
-        BlendMode::SoftOverlay => 0.5 * (overlay(cb, cs) + (cb + 2.0 * cs - 1.0)),
+        BlendMode::SoftOverlay => soft_overlay(cb, cs),
         // Handled at the RGB level below.
         _ => cs,
     })
@@ -406,6 +421,21 @@ mod tests {
         assert!((separable(BlendMode::LinearBurn, 0.3, 0.3) - 0.0).abs() < 1e-6);
         assert!((separable(BlendMode::ColorDodge, 0.5, 0.5) - 1.0).abs() < 1e-6);
         assert!((separable(BlendMode::Overlay, 0.25, 0.5) - 0.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn soft_overlay_and_vivid_light_follow_reference_shaders() {
+        // blend-soft-overlay.xml: bot >= 0.5 -> 1-(1-bot)*(1-(top-0.5)).
+        assert!((separable(BlendMode::SoftOverlay, 0.8, 0.5) - (1.0 - 0.2 * 1.0)).abs() < 1e-6);
+        // bot < 0.5 -> bot*(top+0.5).
+        assert!((separable(BlendMode::SoftOverlay, 0.2, 0.5) - 0.2).abs() < 1e-6);
+        // blend-vivid-light.xml: top >= 0.5 -> 1-(1-bot)*(2*(top-0.5)).
+        assert!((separable(BlendMode::VividLight, 0.25, 0.75) - (1.0 - 0.75 * 0.5)).abs() < 1e-6);
+        // top < 0.5 -> bot*(1-2*top).
+        assert!((separable(BlendMode::VividLight, 0.5, 0.25) - 0.25).abs() < 1e-6);
+        // blend-soft-light.xml: t on top.
+        assert!((separable(BlendMode::SoftLight, 0.4, 0.75) - (1.0 - 0.6 * 0.75)).abs() < 1e-6);
+        assert!((separable(BlendMode::SoftLight, 0.4, 0.25) - 0.3).abs() < 1e-6);
     }
 
     #[test]

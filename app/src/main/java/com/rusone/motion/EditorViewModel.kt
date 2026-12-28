@@ -368,6 +368,35 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         mutate(JSONObject().put("op", "setSpeed").put("id", id).put("speed", speed.toDouble()))
     }
 
+    /** Timeline drag: move a keyframe of [layerId] from normalised time [from] to [to]. */
+    fun moveLayerKeyframe(layerId: Long, from: Float, to: Float) {
+        mutate(
+            JSONObject().put("op", "moveKeyframe").put("id", layerId)
+                .put("target", JSONObject().put("kind", "transformAll").put("param", ""))
+                .put("from", from.toDouble()).put("to", to.toDouble())
+        )
+    }
+
+    /** Timeline resize: change the time window of a layer. */
+    fun setLayerTiming(layerId: Long, startMs: Float, endMs: Float) {
+        if (endMs <= startMs) return
+        mutate(JSONObject().put("op", "setTiming").put("id", layerId).put("startTime", startMs).put("endTime", endMs))
+    }
+
+    /** Parent picker: parent (or unparent with null) the selected layer. */
+    fun setParent(parentId: Long?) {
+        val id = _state.value.selectedId ?: return
+        val op = JSONObject().put("op", "setParent").put("id", id)
+        if (parentId == null) op.put("parent", JSONObject.NULL) else op.put("parent", parentId)
+        mutate(op)
+    }
+
+    /** Shape parameter slider / field (e.g. cornerRadius, sideCount). */
+    fun setShapeParam(param: String, value: String) {
+        val id = _state.value.selectedId ?: return
+        mutate(JSONObject().put("op", "shapeParam").put("id", id).put("param", param).put("value", value))
+    }
+
     fun addEffect(effectId: String) {
         val id = _state.value.selectedId ?: return
         mutate(JSONObject().put("op", "effectAdd").put("id", id).put("effect", effectId))

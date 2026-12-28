@@ -400,6 +400,10 @@ fn parse_element(node: Node, warnings: &mut Vec<String>) -> Result<Element, Stri
                 el.has_transform = true;
             }
             "fillColor" => el.fill_color = Some(parse_track(child, PropType::Color, warnings)?),
+            "fillImage" => {
+                let v = child.attribute("value").unwrap_or("");
+                el.fill_media = Some(v.to_string());
+            }
             "gradient" => el.gradient = Some(parse_gradient(child)?),
             "effect" => {
                 let fx_id = child.attribute("id").ok_or_else(|| format!("element {id}: <effect> without id"))?;
@@ -835,6 +839,10 @@ fn write_element(el: &Element, indent: usize, out: &mut String) {
     }
     if let Some(fc) = &el.fill_color {
         track_to_tag("fillColor", fc, ci, &mut body);
+    }
+    if let Some(fm) = &el.fill_media {
+        Tag::new("fillImage").attr("value", fm.clone()).empty(ci, &mut body);
+        body.push('\n');
     }
     if let Some(g) = &el.gradient {
         if !g.is_default() {

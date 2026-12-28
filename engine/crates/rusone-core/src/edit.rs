@@ -462,6 +462,104 @@ pub fn apply_op(scene: &mut Scene, op: &Json) -> Result<String, String> {
             }
             Ok("ok".into())
         }
+        "moveKeyframe" => {
+            let id = jid(op)?;
+            let from = jf32(op, "from").ok_or_else(|| "missing from time".to_string())?;
+            let to = jf32(op, "to").ok_or_else(|| "missing to time".to_string())?;
+            if !(0.0..=1.0).contains(&to) {
+                return Err(format!("keyframe time to={to} out of range 0..1"));
+            }
+            let target = op.get("target").ok_or_else(|| "missing target".to_string())?;
+            let kind = target.get("kind").and_then(|v| v.as_str()).unwrap_or("transform");
+            let param = target.get("param").and_then(|v| v.as_str()).unwrap_or("");
+            let el = scene.element_mut(id).ok_or_else(|| format!("no element with id {id}"))?;
+            let mut moved = 0usize;
+            fn move_in_track(track: &mut Track, from: f32, to: f32, moved: &mut usize) -> Result<(), String> {
+                let has_from = track.keyframes.iter().any(|k| (k.t - from).abs() < 1e-6);
+                if !has_from {
+                    return Ok(());
+                }
+                let dup = track.keyframes.iter().any(|k| (k.t - to).abs() < 1e-6);
+                if dup && (from - to).abs() >= 1e-6 {
+                    return Err(format!("a keyframe already exists at t={to}"));
+                }
+                if let Some(kf) = track.keyframes.iter_mut().find(|k| (k.t - from).abs() < 1e-6) {
+                    kf.t = to;
+                }
+                *moved += 1;
+                Ok(())
+            }
+            if kind == "transformAll" {
+                for name in ["location", "pivot", "scale", "skew", "rotation", "opacity"] {
+                    let t = transform_track(&mut el.transform, name)?.0;
+                    move_in_track(t, from, to, &mut moved)?;
+                }
+            } else {
+                let track = match kind {
+                    "transform" => transform_track(&mut el.transform, param)?.0,
+                    "effect" => {
+                        let fx_id = target.get("effect").and_then(|v| v.as_str()).ok_or_else(|| "missing target.effect".to_string())?;
+                        let fx = el.effects.iter_mut().find(|f| f.id == fx_id).ok_or_else(|| format!("element {id} has no effect {fx_id}"))?;
+                        &mut fx
+                            .properties
+                            .iter_mut()
+                            .find(|p| p.name == param)
+                            .ok_or_else(|| format!("effect {fx_id} has no param {param}"))?
+                            .track
+                    }
+                    "shape" => match &mut el.kind {
+                        ElementKind::Shape(sh) => &mut sh
+                            .params
+                            .iter_mut()
+                            .find(|p| p.name == param)
+                            .ok_or_else(|| format!("shape has no param {param}"))?
+                            .track,
+                        _ => return Err(format!("element {id} is not a shape")),
+                    },
+                    other => return Err(format!("unknown keyframe target kind '{other}'")),
+                };
+                move_in_track(track, from, to, &mut moved)?;
+            }
+            if moved == 0 {
+                return Err(format!("no keyframe at t={from}"));
+            }
+            Ok("ok".into())
+        }
+        "setParent" => {
+            let id = jid(op)?;
+            let parent = match op.get("parent") {
+                None | Some(Json::Null) => None,
+                Some(Json::Number(n)) => Some(n.as_i64().ok_or_else(|| "parent must be an integer".to_string())?),
+                Some(Json::String(s)) if s.is_empty() => None,
+                Some(Json::String(s)) => Some(s.parse::<i64>().map_err(|_| format!("invalid parent id '{s}'"))?),
+                _ => return Err("parent must be an id or null".to_string()),
+            };
+            if scene.element(id).is_none() {
+                return Err(format!("no element with id {id}"));
+            }
+            if let Some(pid) = parent {
+                if pid == id {
+                    return Err("an element cannot be its own parent".into());
+                }
+                if scene.element(pid).is_none() {
+                    return Err(format!("no element with id {pid}"));
+                }
+                let mut cur = Some(pid);
+                let mut guard = 0;
+                while let Some(cid) = cur {
+                    if cid == id {
+                        return Err(format!("parent {pid} would create a cycle through {id}"));
+                    }
+                    cur = scene.element(cid).and_then(|e| e.parent);
+                    guard += 1;
+                    if guard > 1000 {
+                        return Err("parent chain too deep".into());
+                    }
+                }
+            }
+            scene.element_mut(id).unwrap().parent = parent;
+            Ok("ok".into())
+        }
         other => Err(format!("unknown op '{other}'")),
     }
 }
@@ -646,5 +744,30 @@ mod tests {
         assert_eq!(parsed.elements[0].effects[0].id, "com.alightcreative.effects.gaussianblur");
         assert!(apply_ops_xml(&xml, "[{\"op\":\"delete\",\"id\":42}]").is_err());
         assert!(apply_ops_xml("not xml", "[]").is_err());
+    }
+
+    #[test]
+    fn move_keyframe_and_set_parent_ops() {
+        let mut s = scene();
+        let id = apply_op(&mut s, &json!({"op":"addShape","template":".rect"})).unwrap().parse::<i64>().unwrap();
+        let parent_id = apply_op(&mut s, &json!({"op":"addNull"})).unwrap().parse::<i64>().unwrap();
+        apply_op(&mut s, &json!({"op":"keyframe","id":id,"target":{"kind":"transform","param":"location"},"t":0.0,"value":"100,100,0","easing":"linear"})).unwrap();
+        apply_op(&mut s, &json!({"op":"keyframe","id":id,"target":{"kind":"transform","param":"location"},"t":1.0,"value":"900,100,0","easing":"linear"})).unwrap();
+        // Drag the first keyframe from t=0 to t=0.25.
+        apply_op(&mut s, &json!({"op":"moveKeyframe","id":id,"target":{"kind":"transform","param":"location"},"from":0.0,"to":0.25})).unwrap();
+        let ts: Vec<f32> = s.element(id).unwrap().transform.location.keyframes.iter().map(|k| k.t).collect();
+        assert!(ts.contains(&0.25) && !ts.contains(&0.0), "{ts:?}");
+        // Moving onto an existing keyframe is an error.
+        assert!(apply_op(&mut s, &json!({"op":"moveKeyframe","id":id,"target":{"kind":"transform","param":"location"},"from":0.25,"to":1.0})).is_err());
+        assert!(apply_op(&mut s, &json!({"op":"moveKeyframe","id":id,"target":{"kind":"transform","param":"location"},"from":0.5,"to":0.6})).is_err());
+        // Parenting: set, reject self, reject cycles, clear.
+        apply_op(&mut s, &json!({"op":"setParent","id":id,"parent":parent_id})).unwrap();
+        assert_eq!(s.element(id).unwrap().parent, Some(parent_id));
+        assert!(apply_op(&mut s, &json!({"op":"setParent","id":id,"parent":id})).is_err());
+        assert!(apply_op(&mut s, &json!({"op":"setParent","id":parent_id,"parent":id})).is_err());
+        assert!(apply_op(&mut s, &json!({"op":"setParent","id":id,"parent":999})).is_err());
+        apply_op(&mut s, &json!({"op":"setParent","id":id,"parent":null})).unwrap();
+        assert_eq!(s.element(id).unwrap().parent, None);
+        s.validate().unwrap();
     }
 }

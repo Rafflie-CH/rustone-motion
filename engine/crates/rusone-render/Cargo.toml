@@ -7,3 +7,4 @@ license.workspace = true
 [dependencies]
 rusone-core = { path = "../rusone-core" }
 png = "0.17"
+ab_glyph = "0.2"

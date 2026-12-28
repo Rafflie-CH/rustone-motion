@@ -293,6 +293,8 @@ pub struct Element {
     pub transform: Transform,
     pub has_transform: bool,
     pub fill_color: Option<Track>,
+    /// `<fillImage value="uri"/>`: media reference used when `fillType="media"`.
+    pub fill_media: Option<String>,
     pub gradient: Option<Gradient>,
     pub effects: Vec<EffectInstance>,
     pub gain: Option<Track>,
@@ -324,6 +326,7 @@ impl Element {
             transform: Transform::default(),
             has_transform: true,
             fill_color: None,
+            fill_media: None,
             gradient: None,
             effects: Vec::new(),
             gain: None,

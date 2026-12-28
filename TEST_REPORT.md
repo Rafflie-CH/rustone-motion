@@ -344,3 +344,63 @@ controls); the Rust test log artifact is `rust-tests-log` 2,462 B.
   container/codec/resolution/fps/duration/playback check exists yet.
 - Graph editor UI, clipping-mask toggles, speed field: code compiled, UI never run.
 - APK not installed/launched on any device.
+
+## 9. Session 5 (2026-12-28, later) — TTF text, nested scene, camera, masks, decorations, media fill, shapes
+
+### Environment
+
+No change: no java/javac/gradle/adb/apksigner/Android SDK in this VM; `RUSONE_*` secrets
+missing (no release signing). Network access worked for crates.io (`ab_glyph 0.2.33`,
+`owned_ttf_parser 0.25.3`, `ttf-parser 0.25.1`) and Google Fonts raw files.
+
+### Fonts bundled
+
+Downloaded from the Google Fonts repository (HTTP 200) into
+`engine/crates/rusone-render/assets/fonts/`:
+- `Lato-Regular.ttf` 656,568 B + `Lato-OFL.txt` (SIL Open Font License 1.1)
+- `ArchivoBlack-Regular.ttf` 90,988 B + `ArchivoBlack-OFL.txt`
+
+### Rust tests
+
+```bash
+cargo test --workspace --manifest-path engine/Cargo.toml
+```
+
+```
+rusone-core:   57 passed; 0 failed   (was 55)
+rusone-render: 41 passed; 0 failed   (was 34)
+```
+
+98 passed, 0 failed. New tests:
+- `blend::tests::soft_overlay_and_vivid_light_follow_reference_shaders` — values computed
+  from the reference shader formulas (soft-overlay, soft-light, vivid-light).
+- `font::tests::ttf_text_renders_real_glyphs` — real glyph coverage, anti-aliased edge
+  pixels, Archivo Black ≠ Lato, wrapping increases height, lowercase ≠ uppercase.
+- `shapes::tests::stamp_has_perforation_notches_and_testshape_has_notch`.
+- `effects::tests::mask_effects_and_parameters_work` — showMask, maskToLayer=false,
+  maskblur channel→alpha, mattechoke choke/invert, glow spread, shadow offset.
+- `tests::camera_layer_shifts_scene_view`, `nested_embed_scene_renders_through_layer_transform`,
+  `media_fill_samples_the_loaded_image`, `decorations_render_border_and_shadow`.
+- `edit::tests::move_keyframe_and_set_parent_ops` — move 0.0→0.25, reject move onto an
+  existing keyframe, reject missing, setParent self/missing/cycle errors, clear parent.
+- `effects::tests::every_implemented_effect_runs_with_defaults` extended to the 5 new ids
+  (58 implemented ids total).
+
+### CLI checks (release binary)
+
+```
+corpus 19/19        (13 presets + 6 community example scenes parse with `rusone info`)
+wrote /tmp/demo_s5.png (34477 bytes, 270x480) rendered_elements=4 unimplemented=[] approximate=[] warnings=[]
+wrote /tmp/demo_s5.gif (66371 bytes, 270x480, 10 fps) rendered_elements=3 unimplemented=[] approximate=[] warnings=[]
+roundtrip ok: 3970 bytes, 5 elements
+```
+
+Output bytes changed from session 4 (PNG 37,332 → 34,477 B; GIF 71,626 → 66,371 B) because
+text layers now render with the TrueType font (Lato) instead of 5x7 bitmap rectangles.
+
+### Not run in session 5
+
+- Android app: Kotlin changes (pinch/pan preview, timeline drag, parent picker, shape
+  sliders) were not compiled here (no JDK/SDK). They are compiled by CI; UI still never run.
+- wgpu, video decode, audio decode/playback/audio-track MP4, remaining 257 effects.
+- Release APK for v0.3.0: see the CI run/release section added after the push.

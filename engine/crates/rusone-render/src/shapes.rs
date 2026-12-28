@@ -253,12 +253,79 @@ pub fn paths(slug: &str, p: &Params) -> Vec<Vec<[f32; 2]>> {
             vec![pts]
         }
         "stamp" => {
+            // Ported from the reference `stamp.xml` script: rounded rectangle with
+            // semicircular perforation notches along all four edges (even-odd holes).
             let s = v2(p, "size", [150.0, 150.0]);
-            vec![rect_points(s[0], s[1])]
+            let (w, h) = (s[0].abs().max(1.0), s[1].abs().max(1.0));
+            let r = f(p, "cornerRadius", 5.0).clamp(0.0, w.min(h));
+            let perf = f(p, "perforationSize", 40.0).max(0.0);
+            let sp = f(p, "perforationSpacing", 20.0).max(0.0);
+            let mut out = Vec::new();
+            // Rounded rectangle outline.
+            let rr = |r: f32, w: f32, h: f32| -> Vec<[f32; 2]> {
+                if r <= 0.01 {
+                    return rect_points(w, h);
+                }
+                let mut pts = Vec::new();
+                let corners = [
+                    ([w - r, -h + r], -std::f32::consts::FRAC_PI_2),
+                    ([w - r, h - r], 0.0),
+                    ([-w + r, h - r], std::f32::consts::FRAC_PI_2),
+                    ([-w + r, -h + r], std::f32::consts::PI),
+                ];
+                for (c, start) in corners {
+                    for i in 0..=8 {
+                        let a = start + std::f32::consts::FRAC_PI_2 * i as f32 / 8.0;
+                        pts.push([c[0] + r * a.cos(), c[1] + r * a.sin()]);
+                    }
+                }
+                pts
+            };
+            out.push(rr(r, w, h));
+            if perf > 0.0 {
+                let perf_dist = perf + sp;
+                let perf_rad = perf / 2.0;
+                let hspace = (w - r) * 2.0;
+                let vspace = (h - r) * 2.0;
+                let hcount = ((hspace - sp) / perf_dist).floor().max(0.0) as usize;
+                let vcount = ((vspace - sp) / perf_dist).floor().max(0.0) as usize;
+                let hspacing = if hcount > 0 { (hspace - hcount as f32 * perf) / (hcount as f32 + 1.0) } else { 0.0 };
+                let vspacing = if vcount > 0 { (vspace - vcount as f32 * perf) / (vcount as f32 + 1.0) } else { 0.0 };
+                let mut x = -w + r + hspacing;
+                for _ in 0..hcount {
+                    out.push(ellipse_points(x + perf_rad, -h + perf_rad, perf_rad, perf_rad, 20));
+                    x += perf + hspacing;
+                }
+                x = w - r - hspacing;
+                for _ in 0..hcount {
+                    out.push(ellipse_points(x - perf_rad, h - perf_rad, perf_rad, perf_rad, 20));
+                    x -= perf + hspacing;
+                }
+                let mut y = -h + r + vspacing;
+                for _ in 0..vcount {
+                    out.push(ellipse_points(w - perf_rad, y + perf_rad, perf_rad, perf_rad, 20));
+                    y += perf + vspacing;
+                }
+                y = h - r - vspacing;
+                for _ in 0..vcount {
+                    out.push(ellipse_points(-w + perf_rad, y - perf_rad, perf_rad, perf_rad, 20));
+                    y -= perf + vspacing;
+                }
+            }
+            out
         }
         "testshape" => {
+            // Reference `testshape.xml`: 5-point outline with an optional notch.
             let s = v2(p, "size", [100.0, 100.0]);
-            vec![rect_points(s[0], s[1])]
+            let test = p.get("test").map(|v| v.as_bool()).unwrap_or(false);
+            let (w, h) = (s[0], s[1]);
+            vec![vec![
+                [-w, -h],
+                [w, -h],
+                [w, h],
+                [0.0, if test { 0.0 } else { h / 2.0 }],
+                [-w, h],
+            ]]
         }
         _ => {
             let s = v2(p, "size", [100.0, 100.0]);
@@ -362,6 +429,34 @@ mod tests {
         assert!(point_in_paths(&plus, [0.0, 80.0]), "stem");
         assert!(point_in_paths(&plus, [80.0, 0.0]), "arm");
         assert!(!point_in_paths(&plus, [80.0, 80.0]), "corner is empty");
+    }
+
+    #[test]
+    fn stamp_has_perforation_notches_and_testshape_has_notch() {
+        // Default stamp: size 150x150, perforation 40, spacing 20 -> notches on the edges.
+        let st = paths("stamp", &params(&[]));
+        assert!(st.len() > 1, "rounded rect + perforation holes: {}", st.len());
+        let (min, max) = bbox(&st).unwrap();
+        assert!((min[0] + 150.0).abs() < 0.05 && (max[0] - 150.0).abs() < 0.05);
+        // Centre is filled; a point just inside the top edge at a notch centre is not.
+        assert!(point_in_paths(&st, [0.0, 0.0]));
+        let wide = paths("stamp", &params(&[("size", Value::Vec2([100.0, 100.0])), ("perforationSize", Value::Float(40.0)), ("perforationSpacing", Value::Float(20.0))]));
+        // Perforation circle centre: x = -100 + r + hspacing + perfRad.
+        let (w, r, perf, sp) = (100.0f32, 5.0f32, 40.0f32, 20.0f32);
+        let hspace = (w - r) * 2.0;
+        let hcount = ((hspace - sp) / (perf + sp)).floor();
+        let hspacing = (hspace - hcount * perf) / (hcount + 1.0);
+        let cx = -w + r + hspacing + perf / 2.0;
+        assert!(!point_in_paths(&wide, [cx, -w + 4.0]), "notch cuts into the top edge");
+        assert!(point_in_paths(&wide, [cx, -w + 60.0]), "inside below the notch");
+        // testshape: V notch apex at (0, h/2) when test=false, at (0, 0) when test=true.
+        let a = paths("testshape", &params(&[]));
+        assert!(point_in_paths(&a, [0.0, 25.0]), "above the h/2 notch point");
+        assert!(!point_in_paths(&a, [0.0, 75.0]), "outside the V notch");
+        assert!(point_in_paths(&a, [-50.0, 60.0]), "above the smaller notch edge");
+        let b = paths("testshape", &params(&[("test", Value::Bool(true))]));
+        assert!(!point_in_paths(&b, [-50.0, 60.0]), "test=true makes the notch deeper");
+        assert!(point_in_paths(&b, [-60.0, 25.0]), "still inside left of the V");
     }
 
     #[test]

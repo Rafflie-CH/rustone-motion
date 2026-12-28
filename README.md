@@ -14,8 +14,10 @@ engine/                     Rust workspace
   crates/rusone-core/       scene model, keyframes, easing, transform, blend modes,
                             effect/shape catalogues, Alight Motion scene XML read/write,
                             edit operations (JSON ops)
-  crates/rusone-render/     CPU software renderer (shape rasteriser, text bitmap font,
-                            CPU effects, PNG encoder)
+  crates/rusone-render/     CPU software renderer (shape rasteriser, TrueType text via
+                            ab_glyph with bundled Lato / Archivo Black, nested scenes,
+                            camera view, decorations, PNG media fill, 58 CPU effects,
+                            PNG/GIF encoders)
   crates/rusone-jni/        JNI facade for Android (lib rusone_jni.so)
   crates/rusone-cli/        `rusone` CLI: info / roundtrip / render / catalog
 app/                        Android app (Kotlin + Jetpack Compose), JNI bridge
@@ -28,7 +30,7 @@ docs/                       Reference sources and notes
 ## Local checks
 
 ```bash
-# Rust engine tests (83 tests: 53 core + 30 render)
+# Rust engine tests (98 tests: 57 core + 41 render)
 cargo test --workspace --manifest-path engine/Cargo.toml
 
 # CLI end to end: inspect, round-trip and render the demo project

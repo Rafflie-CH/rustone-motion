@@ -8,6 +8,12 @@ import org.json.JSONObject
 /** Thrown by the native layer; [message] is the real engine error text. */
 class RustEngineError(message: String) : RuntimeException(message)
 
+data class ShapeParamInfo(
+    val name: String,
+    val type: String,
+    val value: String,
+)
+
 data class LayerInfo(
     val id: Long,
     val tag: String,
@@ -24,6 +30,9 @@ data class LayerInfo(
     val opacity: Float,
     val blending: String,
     val effectIds: List<String>,
+    val template: String = "",
+    val shapeParams: List<ShapeParamInfo> = emptyList(),
+    val parent: Long? = null,
 )
 
 data class KeyframeInfo(
@@ -151,6 +160,14 @@ object RustEngine {
                     effectIds = e.optJSONArray("effectIds").let { a ->
                         if (a == null) emptyList() else (0 until a.length()).map { a.getString(it) }
                     },
+                    template = e.optString("template", ""),
+                    shapeParams = e.optJSONArray("shapeParams").let { a ->
+                        if (a == null) emptyList() else (0 until a.length()).map { i ->
+                            val p = a.getJSONObject(i)
+                            ShapeParamInfo(p.optString("name", ""), p.optString("type", "float"), p.optString("value", ""))
+                        }
+                    },
+                    parent = if (e.isNull("parent")) null else e.optLong("parent"),
                 )
             )
         }

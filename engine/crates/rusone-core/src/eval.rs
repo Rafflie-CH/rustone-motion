@@ -74,8 +74,29 @@ pub fn summary_json_at(scene: &Scene, time_ms: f32) -> String {
             .iter()
             .map(|f| format!("\"{}\"", escaped(&f.id)))
             .collect();
+        let shape_params_json: Vec<String> = match &el.kind {
+            crate::model::ElementKind::Shape(sh) => {
+                sh.params
+                .iter()
+                .map(|p| {
+                    let ty = match p.ty {
+                        crate::value::PropType::Vec2 => "vec2",
+                        crate::value::PropType::Bool => "bool",
+                        _ => "float",
+                    };
+                    format!(
+                        "{{\"name\":\"{}\",\"type\":\"{}\",\"value\":\"{}\"}}",
+                        escaped(&p.name),
+                        ty,
+                        escaped(&p.track.evaluate(el.local_time(time_ms)).to_xml())
+                    )
+                })
+                .collect()
+            }
+            _ => Vec::new(),
+        };
         out.push_str(&format!(
-            "{{\"id\":{},\"tag\":\"{}\",\"label\":\"{}\",\"startTime\":{},\"endTime\":{},\"hidden\":{},\"effects\":{},\"animated\":{},\"kfTimes\":[{}],\"location\":[{},{},{}],\"scale\":[{},{}],\"rotation\":{},\"opacity\":{},\"blending\":\"{}\",\"effectIds\":[{}]}}",
+            "{{\"id\":{},\"tag\":\"{}\",\"label\":\"{}\",\"startTime\":{},\"endTime\":{},\"hidden\":{},\"effects\":{},\"animated\":{},\"kfTimes\":[{}],\"location\":[{},{},{}],\"scale\":[{},{}],\"rotation\":{},\"opacity\":{},\"blending\":\"{}\",\"effectIds\":[{}],\"template\":\"{}\",\"shapeParams\":[{}],\"parent\":{}}}",
             el.id,
             el.kind.xml_tag(),
             escaped(el.label.as_deref().unwrap_or("")),
@@ -89,7 +110,13 @@ pub fn summary_json_at(scene: &Scene, time_ms: f32) -> String {
             tv.scale[0], tv.scale[1],
             tv.rotation, tv.opacity,
             el.blending.unwrap_or_default().id(),
-            fx_ids.join(",")
+            fx_ids.join(","),
+            match &el.kind {
+                crate::model::ElementKind::Shape(sh) => sh.template.clone().unwrap_or_default(),
+                _ => String::new(),
+            },
+            shape_params_json.join(","),
+            el.parent.map(|p| p.to_string()).unwrap_or_else(|| "null".into())
         ));
     }
     out.push_str("]}");

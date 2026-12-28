@@ -1,7 +1,12 @@
-//! Built-in 5x7 bitmap font used for text layers.
+//! Text rendering: real TrueType glyph rasterisation via `ab_glyph` with two bundled OFL
+//! fonts (Lato Regular for the default, Archivo Black when the font descriptor names it),
+//! plus the original built-in 5x7 bitmap font (kept as a fallback and for its tests).
 //!
-//! This is our own font data. TrueType / Google Fonts support (`font="googlefonts?..."`)
-//! is NOT implemented yet and is reported by the renderer as an approximation.
+//! `font` descriptors used by the reference app look like
+//! `googlefonts?name=Archivo Black&weight=400`: the family name is matched against the
+//! bundled fonts (Archivo Black -> ArchivoBlack-Regular.ttf, everything else -> Lato).
+//! Fonts are bundled from the Google Fonts repository under the SIL Open Font License
+//! (see `assets/fonts/*-OFL.txt`).
 
 /// 5x7 glyph rows, top to bottom, bits left to right (MSB = leftmost pixel).
 pub fn glyph(c: char) -> Option<[u8; 7]> {
@@ -184,9 +189,135 @@ pub fn text_rects(content: &str, size_px: f32, wrap_width: f32, align: &str) -> 
     rects
 }
 
+use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
+
+const LATO_TTF: &[u8] = include_bytes!("../assets/fonts/Lato-Regular.ttf");
+const ARCHIVO_TTF: &[u8] = include_bytes!("../assets/fonts/ArchivoBlack-Regular.ttf");
+
+/// Rasterise text with a bundled TrueType font. Returns an alpha-coverage mask layer
+/// (white with alpha = coverage), the local-space rectangle it covers (`origin`, `size`)
+/// and the number of glyph pixels. `px_scale` = output pixels per local unit.
+pub fn ttf_text_mask(
+    content: &str,
+    size_px: f32,
+    wrap_width: f32,
+    align: &str,
+    font_attr: Option<&str>,
+    px_scale: f32,
+) -> Option<(crate::Layer, [f32; 2], [f32; 2])> {
+    let px_scale = if px_scale.is_finite() && px_scale > 1e-6 { px_scale } else { 1.0 };
+    let attr = font_attr.unwrap_or("").to_ascii_lowercase();
+    let bytes: &[u8] = if attr.contains("archivo") { ARCHIVO_TTF } else { LATO_TTF };
+    let font = FontRef::try_from_slice(bytes).ok()?;
+    let size = size_px.max(1.0);
+    let scale = PxScale::from(size * px_scale);
+    let scaled = font.as_scaled(scale);
+    let line_h = (scaled.ascent() - scaled.descent()).max(1.0);
+    let space_adv = scaled.h_advance(font.glyph_id(' '));
+
+    // Word wrap in pixels of the rasterisation scale.
+    let wrap_px = if wrap_width > 0.0 { wrap_width * px_scale } else { f32::INFINITY };
+    let mut lines: Vec<String> = Vec::new();
+    for raw_line in content.split('\n') {
+        let mut cur = String::new();
+        let mut cur_w = 0.0f32;
+        for word in raw_line.split(' ') {
+            let ww: f32 = word.chars().map(|c| scaled.h_advance(font.glyph_id(c))).sum();
+            let cand_w = if cur.is_empty() { ww } else { cur_w + space_adv + ww };
+            if cand_w > wrap_px && !cur.is_empty() {
+                lines.push(std::mem::take(&mut cur));
+                cur.push_str(word);
+                cur_w = ww;
+            } else {
+                if !cur.is_empty() {
+                    cur.push(' ');
+                }
+                cur.push_str(word);
+                cur_w = cand_w;
+            }
+        }
+        lines.push(cur);
+    }
+    let line_widths: Vec<f32> = lines
+        .iter()
+        .map(|l| l.chars().map(|c| scaled.h_advance(font.glyph_id(c))).sum())
+        .collect();
+    let block_w = line_widths.iter().cloned().fold(0.0f32, f32::max);
+    let total_h = lines.len() as f32 * line_h;
+    let pad = size * 0.25 + 2.0;
+    let origin = [-block_w / 2.0 - pad, -total_h / 2.0 - pad];
+    let size_local = [block_w + 2.0 * pad, total_h + 2.0 * pad];
+    let mw = (size_local[0] * px_scale).ceil().max(1.0) as u32;
+    let mh = (size_local[1] * px_scale).ceil().max(1.0) as u32;
+    let mut mask = crate::Layer::new(mw, mh);
+    let ascent = scaled.ascent();
+    for (li, line) in lines.iter().enumerate() {
+        let lw = line_widths[li];
+        let x_off = match align {
+            "center" => (block_w - lw) / 2.0,
+            "right" => block_w - lw,
+            _ => 0.0,
+        };
+        let mut pen_x = -block_w / 2.0 + x_off;
+        let baseline = -total_h / 2.0 + li as f32 * line_h + ascent;
+        for ch in line.chars() {
+            let gid = font.glyph_id(ch);
+            let adv = scaled.h_advance(gid) / px_scale;
+            if ch != ' ' {
+                let gx_px = (pen_x - origin[0]) * px_scale;
+                let gy_px = (baseline - origin[1]) * px_scale;
+                let glyph = gid.with_scale_and_position(scale, ab_glyph::point(gx_px, gy_px));
+                if let Some(outlined) = font.outline_glyph(glyph) {
+                    let b = outlined.px_bounds();
+                    let bx = b.min.x.floor() as i32;
+                    let by = b.min.y.floor() as i32;
+                    outlined.draw(|dx, dy, cov| {
+                        let mx = bx + dx as i32;
+                        let my = by + dy as i32;
+                        if mx >= 0 && my >= 0 && (mx as u32) < mw && (my as u32) < mh {
+                            let i = my as usize * mw as usize + mx as usize;
+                            let a = mask.px[i][3].max(cov.clamp(0.0, 1.0));
+                            mask.px[i] = [1.0, 1.0, 1.0, a];
+                        }
+                    });
+                }
+            }
+            pen_x += adv;
+        }
+    }
+    Some((mask, origin, size_local))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ttf_text_renders_real_glyphs() {
+        let (mask, origin, size) = ttf_text_mask("RustOne", 48.0, 512.0, "left", None, 1.0).unwrap();
+        assert!(mask.w > 50 && mask.h > 20, "mask {}x{}", mask.w, mask.h);
+        assert!(origin[0] < 0.0 && origin[1] < 0.0);
+        assert!(size[0] > 0.0 && size[1] > 0.0);
+        let lit = mask.px.iter().filter(|p| p[3] > 0.5).count();
+        assert!(lit > 300, "glyph coverage pixels: {lit}");
+        // Anti-aliased edges exist, not only 0/1 coverage.
+        assert!(mask.px.iter().any(|p| p[3] > 0.05 && p[3] < 0.95), "anti-aliased edge pixels");
+        // Different text gives a different mask; Archivo Black differs from Lato.
+        let (other, _, _) = ttf_text_mask("RustOne", 48.0, 512.0, "left", Some("googlefonts?name=Archivo Black&weight=400"), 1.0).unwrap();
+        let (lato2, _, _) = ttf_text_mask("RustOne", 48.0, 512.0, "left", Some("googlefonts?name=Lato"), 1.0).unwrap();
+        let diff = mask.px.iter().zip(other.px.iter()).filter(|(a, b)| (a[3] - b[3]).abs() > 0.05).count();
+        assert!(diff > 50, "Archivo Black differs from Lato: {diff}");
+        let (short, _, _) = ttf_text_mask("Run", 48.0, 512.0, "left", None, 1.0).unwrap();
+        assert_ne!(short.w, lato2.w);
+        // Wrapping adds lines (taller mask).
+        let (wrapped, _, _) = ttf_text_mask("AAAAAA BBBBBB C", 32.0, 90.0, "left", None, 1.0).unwrap();
+        let (single, _, _) = ttf_text_mask("AAAAAA BBBBBB C", 32.0, 5000.0, "left", None, 1.0).unwrap();
+        assert!(wrapped.h > single.h, "wrap adds lines: {} vs {}", wrapped.h, single.h);
+        // Lowercase is distinct from uppercase (real font, not the bitmap fallback).
+        let (lc, _, _) = ttf_text_mask("abc", 48.0, 512.0, "left", None, 1.0).unwrap();
+        let (uc, _, _) = ttf_text_mask("ABC", 48.0, 512.0, "left", None, 1.0).unwrap();
+        assert_ne!(lc.px, uc.px);
+    }
 
     #[test]
     fn glyphs_exist_for_basic_text() {

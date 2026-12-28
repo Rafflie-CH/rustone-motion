@@ -2,7 +2,7 @@
 
 Status: `JALAN` (works + tested with evidence), `SEBAGIAN`, `BELUM`, `BELUM DITES`,
 `BLOCKED`. Evidence references are the automated tests in TEST_REPORT.md
-(`cargo test --workspace --manifest-path engine/Cargo.toml`, 89 tests passing on
+(`cargo test --workspace --manifest-path engine/Cargo.toml`, 98 tests passing on
 2026-12-28) or CLI runs. Android UI rows are `BELUM DITES` until CI builds and a device /
 emulator run exists.
 
@@ -16,9 +16,9 @@ emulator run exists.
 | 4 | Timeline | ✅ (docs) | ✅ UI code | ✅ code | ✅ frame eval | ❌ UI untested | BELUM DITES |
 | 5 | Layer Management | ✅ (7 layer tags) | ✅ parse/write + ops | ✅ code | ✅ ordering/parenting | ✅ | JALAN engine / UI BELUM DITES |
 | 6 | Transform | ✅ (defaults/attrs) | ✅ | ✅ code | ✅ | ✅ 5 tests | JALAN engine / UI BELUM DITES |
-| 7 | Masking | ✅ (clippingMask attr, mask blend ids) | ✅ clipping-mask layer + mask/clipping-mask/exclude alpha modes | code (BELUM DITES) | ✅ | ✅ render `clipping_mask_layer_clips_the_composite_below`, `mask_blend_modes_restrict_alpha_in_render` | SEBAGIAN (clipping layer masks JALAN engine; effect masks `maskblur`/`showMask`/`maskToLayer` and mask UI BELUM) |
-| 8 | Blending | ✅ (29 ids) | ✅ ids + 26 formulas | ✅ code | ✅ | ✅ 6 tests | SEBAGIAN (soft-overlay approx.) |
-| 9 | Effects | ✅ 315 in catalogue | 53 of 315 render (28 exact + 24 approx + lift) | ✅ browser code | 53 implemented | ✅ tests (catalogue default run + pixel math + new-effects math) | SEBAGIAN |
+| 7 | Masking | ✅ (clippingMask attr, mask blend ids, maskblur/mattechoke catalogue params) | ✅ clipping-mask layer + mask/clipping-mask/exclude alpha modes + `maskblur` / `mattechoke` / `showMask` / `maskToLayer` | code (BELUM DITES) | ✅ | ✅ render `clipping_mask_layer_clips_the_composite_below`, `mask_blend_modes_restrict_alpha_in_render`; effects `mask_effects_and_parameters_work` | SEBAGIAN (effect-mask formulas UNVERIFIED; animated mask vertices + mask UI BELUM) |
+| 8 | Blending | ✅ (29 ids + reference blend shaders) | ✅ ids + 26 formulas; soft-overlay / soft-light / vivid-light exact from reference shaders | ✅ code | ✅ | ✅ 7 tests incl. `soft_overlay_and_vivid_light_follow_reference_shaders` | SEBAGIAN (HSL-family modes differ from reference HSV/YUV shaders, UNVERIFIED) |
+| 9 | Effects | ✅ 315 in catalogue + GLSL shaders in assets | 58 of 315 render (30 exact + 27 approx + lift) | ✅ browser code | 58 implemented | ✅ tests (catalogue default run + pixel math + new-effects math + mask/glow/shadow) | SEBAGIAN |
 | 10 | Export MP4 | ✅ (vendor) | ✅ code `Mp4Exporter.kt` (MediaCodec H.264 + MediaMuxer) | code (Export MP4 button) | untested | ❌ never executed | BELUM DITES |
 | 11 | Export PNG | ✅ | ✅ engine | ✅ code | ✅ | ✅ PNG valid, CLI 3 files | JALAN engine / UI BELUM DITES |
 | 12 | Export GIF | ✅ | ✅ engine (GIF89a, 216 colours) | ✅ code (Export GIF button) | ✅ | ✅ 4 tests + Pillow decode of CLI output (20 frames, 100 ms, loop 0) | JALAN engine / UI BELUM DITES |
@@ -27,8 +27,8 @@ emulator run exists.
 | 15 | Project save/load (XML) | ✅ (format docs) | ✅ | ✅ code | ✅ | ✅ round-trip tests | JALAN engine / UI BELUM DITES |
 | 16 | Undo / Redo | ✅ (app behaviour) | ✅ XML stacks | ✅ code | ✅ | ❌ UI untested | BELUM DITES |
 | 17 | Project dashboard | ✅ | ✅ code | ✅ code | n/a | ❌ | BELUM DITES |
-| 18 | Shape templates | ✅ 20 templates | 18 native paths | ✅ code | ✅ | ✅ 4 tests | JALAN engine / UI BELUM DITES |
-| 19 | Text layer | ✅ | bitmap font | ✅ code | partial | ✅ render test | SEBAGIAN |
+| 18 | Shape templates | ✅ 20 templates | 20 native paths (incl. stamp perforations, testshape notch) | ✅ code | ✅ | ✅ 5 tests | JALAN engine / UI BELUM DITES |
+| 19 | Text layer | ✅ | TrueType via ab_glyph (bundled Lato / Archivo Black); 2 families only | ✅ code | ✅ wrap/align/AA | ✅ `ttf_text_renders_real_glyphs` + render test | SEBAGIAN (other families fall back to Lato) |
 | 20 | GPU shader pipeline | ✅ (stack) | ❌ | ❌ | ❌ | ❌ | BELUM |
 
 ## UI Verification
@@ -62,8 +62,13 @@ app). When the APK is available, this section must be filled from real captures.
 | Speed map retimes the layer | remap u | render test: ramp 0→1 maps 0.5 → 0.25, x 35 not 50 | ✅ engine | JALAN engine |
 | Edit easing curve (graph edit) | different interpolation | edit test: 50 → 80.24; UI Graph tab compiled only | ✅ engine / ❌ UI | SEBAGIAN |
 | Export MP4 | playable H.264 file | code compiled in CI, never run | ❌ | BELUM DITES |
-| Drag keyframe in timeline (UI) | move KF | not implemented | ❌ | BELUM |
-| Pinch zoom / pan canvas (UI) | view transform | not implemented | ❌ | BELUM |
+| Drag keyframe in timeline (UI) | move KF | engine `moveKeyframe` tested (`move_keyframe_and_set_parent_ops`); Timeline drag code compiled only | engine ✅ / UI ❌ | SEBAGIAN |
+| Pinch zoom / pan canvas (UI) | view transform | PreviewArea gesture code compiled only | ❌ UI not run | BELUM DITES |
+| Nested scene renders through its layer transform | nested content visible | render test `nested_embed_scene_renders_through_layer_transform`: green nested scene 20x20 at centre | ✅ engine | JALAN engine |
+| Camera layer shifts the 2D view | shifted content | render test `camera_layer_shifts_scene_view`: rect 30..70 → 20..60 | ✅ engine | SEBAGIAN (2D only) |
+| Media fill samples a loaded image | image pixels inside shape | render test `media_fill_samples_the_loaded_image` (red left / blue right / missing asset warns) | ✅ engine | JALAN engine (PNG) |
+| Border / shadow decorations render | border on edge, shadow below | render test `decorations_render_border_and_shadow` | ✅ engine | JALAN engine |
+| Move keyframe op / setParent op | move KF, cycle-safe parent | edit test `move_keyframe_and_set_parent_ops` | ✅ engine | JALAN engine |
 | Effects: add, set param, output changes | pixel change | blur spreads alpha, brightness test, edit ops test; 35 ids run with catalogue defaults | ✅ engine | JALAN engine / UI BELUM DITES |
 | Effects: fade in/out by element time | alpha ramp | `fade_effect_uses_element_local_time`: 0 / 0.5 / 1 at 0 / 250 / 500 ms | ✅ engine | JALAN engine |
 | Export GIF | playable animation | `gif_export_produces_animated_gif`, CLI → `examples/demo.gif`, Pillow decoded 20 frames | ✅ engine | JALAN engine / UI BELUM DITES |

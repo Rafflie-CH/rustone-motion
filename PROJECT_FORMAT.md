@@ -113,6 +113,28 @@ with two numbers is accepted** (real presets do this) and modelled as `z = 0`.
 `<property name="height" type="float" value="0.500000"/>` children. `id` is the canonical
 id from `assets/effects/*.xml` (315 of them, see `effect_catalog.json`).
 
+### Fill image (media fill)
+
+`<fillImage value="uri"/>` with `fillType="media"` on the element (addresses a `<media uri>`
+entry). Parsed into `Element::fill_media`, written after `<fillColor>` and before
+`<gradient>`. The renderer decodes PNG files found next to the scene XML (CLI
+`load_assets`) and samples the image into the shape bbox (stretch). Session 5.
+
+### Decorations (rendered since session 5)
+
+`<border>`, `<shadow>`, `<glow>`, `<path-stroke>` are parsed/written and now rendered:
+border/path-stroke as distance-to-edge coverage (`direction` inside/outside/centered,
+`size`, `color`, `opacity`); shadow/glow as a blurred, offset copy of the layer mask
+behind the layer (`offset`, `size`, `hardness`, `opacity`, `color`). `enabled="false"`
+disables a decoration. Exact reference falloff formula is UNVERIFIED.
+
+### Camera and nested scene (rendered since session 5)
+
+A visible `<camera>` layer's inverse transform is applied to the 2D view of all layers
+(perspective/FOV/DOF/fog not applied). `<embedScene>` renders its nested scene at its
+own size, centred on the layer origin and transformed by the layer matrix (mapping is our
+convention, UNVERIFIED).
+
 ### Gradient
 
 `<gradient type="linear|radial|sweep" startColor endColor start="x,y" end="x,y"/>`.

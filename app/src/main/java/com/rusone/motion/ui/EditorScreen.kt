@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,7 +38,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -156,13 +159,40 @@ private fun PreviewArea(state: EditorUiState, modifier: Modifier) {
     val bitmap = remember(png) {
         png?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }.getOrNull() }
     }
-    Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
+    // Canvas view transform: pinch to zoom (0.5x..8x) and drag to pan.
+    var zoom by remember { mutableStateOf(1f) }
+    var pan by remember { mutableStateOf(Offset.Zero) }
+    Box(
+        modifier
+            .background(Color.Black)
+            .clipToBounds()
+            .pointerInput(Unit) {
+                detectTransformGestures { _, panChange, zoomChange, _ ->
+                    zoom = (zoom * zoomChange).coerceIn(0.5f, 8f)
+                    pan += panChange
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
         if (bitmap != null) {
             Image(
                 bitmap = bitmap,
                 contentDescription = "Rendered preview frame",
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = zoom
+                        scaleY = zoom
+                        translationX = pan.x
+                        translationY = pan.y
+                    },
                 contentScale = ContentScale.Fit,
+            )
+            Text(
+                "${(zoom * 100).toInt()}%",
+                color = Color(0xAAFFFFFF),
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.align(Alignment.BottomStart).padding(4.dp),
             )
         } else {
             Text("Preview renders here", color = Color(0xFF6B7590))
@@ -186,8 +216,78 @@ private fun Timeline(vm: EditorViewModel, state: EditorUiState, modifier: Modifi
             .pointerInput(total) {
                 detectTapGestures { off -> vm.setTime(off.x / size.width * total) }
             }
-            .pointerInput(total) {
-                detectDragGestures { change, _ -> vm.setTime(change.position.x / size.width * total) }
+            .pointerInput(layers, total, selectedId) {
+                var mode = 0 // 0 = scrub, 1 = drag keyframe, 2 = resize start, 3 = resize end
+                var dragLayerId = -1L
+                var dragSpan = 1f
+                var kfFrom = 0f
+                var startT = 0f
+                var endT = 0f
+                val rowH = 22f
+                detectDragGestures(
+                    onDragStart = { off ->
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        val rowIndex = (off.y / rowH).toInt()
+                        mode = 0
+                        // Near a keyframe marker?
+                        val layer = layers.getOrNull(rowIndex)
+                        if (layer != null && off.y >= rowIndex * rowH + 4f) {
+                            val span = (layer.endTime - layer.startTime).coerceAtLeast(1f)
+                            var best = Float.MAX_VALUE
+                            var bestT: Float? = null
+                            layer.kfTimes.forEach { t ->
+                                val cx = (layer.startTime + t * span) / total * w
+                                val d = kotlin.math.abs(off.x - cx)
+                                if (d < 14f && d < best) {
+                                    best = d
+                                    bestT = t
+                                }
+                            }
+                            if (bestT != null) {
+                                mode = 1
+                                dragLayerId = layer.id
+                                dragSpan = span
+                                kfFrom = bestT!!
+                            }
+                        }
+                        // Near an edge of the selected layer bar?
+                        if (mode == 0 && selectedId != null) {
+                            val selIdx = layers.indexOfFirst { it.id == selectedId }
+                            val sel = layers.getOrNull(selIdx)
+                            if (sel != null && rowIndex == selIdx) {
+                                val x0 = sel.startTime / total * w
+                                val x1 = sel.endTime / total * w
+                                startT = sel.startTime
+                                endT = sel.endTime
+                                dragLayerId = sel.id
+                                if (kotlin.math.abs(off.x - x0) <= 12f) mode = 2
+                                else if (kotlin.math.abs(off.x - x1) <= 12f) mode = 3
+                            }
+                        }
+                        if (mode == 0) vm.setTime((off.x / w * total).coerceIn(0f, total))
+                    },
+                    onDrag = { change, _ ->
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        val t = (change.position.x / w * total).coerceIn(0f, total)
+                        when (mode) {
+                            1 -> {
+                                val layer = layers.find { it.id == dragLayerId }
+                                val base = layer?.startTime ?: 0f
+                                val nt = ((t - base) / dragSpan).coerceIn(0f, 1f)
+                                if (kotlin.math.abs(nt - kfFrom) > 0.004f) {
+                                    vm.moveLayerKeyframe(dragLayerId, kfFrom, nt)
+                                    kfFrom = nt
+                                }
+                            }
+                            2 -> if (t > 1f && t < endT - 10f) vm.setLayerTiming(dragLayerId, t, endT)
+                            3 -> if (t < total && t > startT + 10f) vm.setLayerTiming(dragLayerId, startT, t)
+                            else -> vm.setTime(t)
+                        }
+                        change.consume()
+                    },
+                    onDragEnd = { mode = 0 },
+                    onDragCancel = { mode = 0 },
+                )
             }
     ) {
         val w = size.width
@@ -300,6 +400,40 @@ private fun InspectorTab(vm: EditorViewModel, state: EditorUiState) {
             }
         }
         item {
+            Column {
+                Text("Parent: ${summary.layers.find { it.id == layer.parent }?.label ?: "none"}", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = { vm.setParent(null) }) { Text("No parent") }
+                    summary.layers.filter { it.id != layer.id }.take(6).forEach { p ->
+                        OutlinedButton(onClick = { vm.setParent(p.id) }) { Text(p.label) }
+                    }
+                }
+            }
+        }
+        if (layer.shapeParams.isNotEmpty()) {
+            item {
+                Column {
+                    Text("Shape params (${layer.template})", style = MaterialTheme.typography.labelMedium)
+                    layer.shapeParams.forEach { sp ->
+                        val fv = sp.value.toFloatOrNull()
+                        if (sp.type == "float" && fv != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("${sp.name} ${"%.1f".format(fv)}", style = MaterialTheme.typography.labelSmall)
+                                Slider(
+                                    value = fv,
+                                    onValueChange = { vm.setShapeParam(sp.name, it.toString()) },
+                                    valueRange = shapeParamRange(sp.name),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        } else {
+                            Text("${sp.name} = ${sp.value}", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+        }
+        item {
             Text("Position", style = MaterialTheme.typography.labelMedium)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("X ${layer.location.getOrElse(0) { 0f }.toInt()}", style = MaterialTheme.typography.labelSmall)
@@ -409,6 +543,16 @@ private fun InspectorTab(vm: EditorViewModel, state: EditorUiState) {
             )
         }
     }
+}
+
+private fun shapeParamRange(name: String): ClosedFloatingPointRange<Float> = when (name) {
+    "cornerRadius" -> 0f..200f
+    "pointCount" -> 2f..30f
+    "sideCount" -> 3f..20f
+    "perforationSize", "perforationSpacing", "tailWidth" -> 0f..200f
+    "offsetAngle", "startAngle", "endAngle" -> -360f..360f
+    "lineWidth" -> 1f..200f
+    else -> 0f..400f
 }
 
 private val GRAPH_PARAMS = listOf("location", "scale", "rotation", "opacity")

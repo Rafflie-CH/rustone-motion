@@ -1,6 +1,46 @@
 # PROGRESS
 
-Last updated: 2026-12-28 (session 4). Read this file first in every session.
+Last updated: 2026-12-28 (session 5). Read this file first in every session.
+
+## Session 5 (2026-12-28, continuation) — engine batch: TTF, nested scene, camera, masks, decorations, media fill, shapes
+
+- Secrets: no change (`GITHUB_TOKEN` SET, `RUSONE_*` MISSING → release signing still BLOCKED);
+  no android tooling in this VM → device rows stay BELUM DITES.
+- Engine (`cargo test --workspace --manifest-path engine/Cargo.toml` → **98 passed, 0 failed**:
+  57 core + 41 render; was 89):
+  - Real TrueType text: `ab_glyph` + bundled OFL fonts `Lato-Regular.ttf` (656,568 B) and
+    `ArchivoBlack-Regular.ttf` (90,988 B) under `engine/crates/rusone-render/assets/fonts/`
+    with their OFL licence files; `font::ttf_text_mask` rasterises anti-aliased glyphs,
+    wrap/align, family chosen from the `font` descriptor; rendered through the layer
+    matrix as an alpha mask (`composite_mask`).
+  - Nested `<embedScene>` rendered recursively (nested scene at its own size, centred on
+    the layer origin, composited through the layer matrix, report merged, depth limit 6).
+  - Camera layer: inverse camera transform drives the 2D view matrix of every layer
+    (perspective/FOV/DOF/fog NOT applied — UNVERIFIED).
+  - Media fill: `<fillImage value>` parsed/written; `assets.rs` decodes PNG and loads scene
+    media relative to the XML; `render_frame_with_assets` samples the image into the shape
+    bbox; CLI `render`/`gif` load assets; missing asset warns and falls back to fill colour.
+  - Decorations rendered: border / path-stroke (supersampled distance-to-edge coverage,
+    inside/outside/centered), shadow / glow (mask offset, blur, hardness falloff, colour ×
+    opacity, composited behind the layer); `enabled=false` respected.
+  - Shape templates: `stamp` (perforation notches from `stamp.xml` script) and `testshape`
+    (V notch from `testshape.xml`) → all 20 catalogue templates.
+  - Effects: +`maskblur`, `mattechoke`, `glow`, `inner-glow`, `shadow`; shared `showMask`
+    and `maskToLayer` params in `effects::apply` → **58 of 315** (30 exact + 27 approx +
+    `lift`). 257 remain and are reported in `unimplemented_effects`.
+  - Blend modes: `soft-overlay`, `soft-light`, `vivid-light` ported exactly from the
+    reference GLSL shaders in `reference/am-docs/decompiled_apk/assets/effects/`.
+  - Ops: `moveKeyframe` (single track or `transformAll`), `setParent` (cycle-safe); summary
+    JSON adds `template`, `shapeParams`, `parent`; Inspector/Timeline use them.
+- Android (compiled only, never run): preview pinch/pan zoom; timeline drag of keyframe
+  markers and layer-bar edges (resize); parent picker; shape-parameter sliders.
+- Checks: corpus 19/19 parses; CLI roundtrip 3970 B, PNG 34,477 B, GIF 66,371 B.
+- FITUR.md counter: JALAN 37, SEBAGIAN 13, BELUM DITES 11, BELUM 4, BLOCKED 1 →
+  **37/66 = 56.1% JALAN** (engine-level features count; Android UI rows remain BELUM DITES).
+- Version bumped to 0.3.0 (versionCode 3).
+- Still open: wgpu (46), video/audio import & audio track (51, 52, 49 audio), 257 effects,
+  HSL blend-mode exact formulas, effect-mask formula verification, JPEG/media fill modes,
+  Android device run (49, 53–62), release keystore signing, reference APK import (8).
 
 ## Session 4 (2026-12-28, continuation) — engine features + MP4 code
 

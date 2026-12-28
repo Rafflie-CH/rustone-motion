@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.3.0 (APK v0.3.0) — 2026-12-28 (session 5)
+
+### Added
+
+- Renderer: real TrueType text via `ab_glyph` with bundled OFL fonts Lato Regular and
+  Archivo Black (word wrap, alignment, anti-aliased glyph coverage, lowercase).
+- Renderer: nested `<embedScene>` rendering (nested scene composited through the layer
+  matrix, report merged, recursion limit 6).
+- Renderer: camera layer view (2D): inverse camera transform shifts all layers.
+- Renderer: media fill (`fillType="media"`, `<fillImage value>`); PNG asset loading
+  (`assets.rs`), bilinear sampling into the shape bbox, CLI loads assets next to the XML.
+- Renderer: border / shadow / glow / path-stroke decorations drawn as pixel operations
+  (distance-to-edge coverage, blurred masks, offset, opacity, hardness, direction).
+- Renderer: shape templates `stamp` (perforation notches from the reference script) and
+  `testshape` (V notch), completing all 20 catalogue templates.
+- Effects: `maskblur`, `mattechoke`, `glow`, `inner-glow`, `shadow`; shared `showMask` and
+  `maskToLayer` parameter handling → **58 of 315** effects implemented.
+- Blend modes: `soft-overlay`, `soft-light`, `vivid-light` ported exactly from the
+  reference GLSL shaders.
+- Engine ops: `moveKeyframe` (single track or `transformAll`) and `setParent` (cycle-safe);
+  summary JSON now includes `template`, `shapeParams` and `parent`.
+- Android (compiled only, never run): preview pinch/pan zoom; timeline drag of keyframe
+  markers and layer-bar edges; parent picker; shape-parameter sliders.
+- Tests: **98 Rust tests** (57 core + 41 render), up from 89; corpus 19/19 parses;
+  CLI roundtrip 3970 B, PNG 34,477 B, GIF 66,371 B.
+- Version 0.3.0 (versionCode 3).
+
+### Still not done
+
+- wgpu GPU renderer (row 46), video import (51), audio import/playback/export (52),
+  Android on-device runs (rows 49, 53–62), remaining 257 effects, release keystore
+  signing, reference APK import (row 8).
+
 ## 0.2.0 (APK v0.2.0) — 2026-12-28 (session 4)
 
 ### Added

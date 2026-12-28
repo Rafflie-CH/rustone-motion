@@ -30,12 +30,12 @@ marked `UNVERIFIED`.
 | # | Feature | Status | Implementation | Evidence | Notes |
 |---|---------|--------|----------------|----------|-------|
 | 9 | Shape layer (live template `s=".rect"`) | JALAN | `ElementKind::Shape`; 18 templates in `rusone-render/src/shapes.rs` | T-core `xml::tests::*`; T-core `shapes::tests::*`; T-cli render | `stamp`, `callout` use rectangle/rounded-rect approximation |
-| 10 | Text layer (`size`, `font`, `wrapWidth`, `align`, `<content>`) | SEBAGIAN | Parse/write JALAN; render with built-in 5x7 bitmap font | T-core `font::tests::*`, `renders…` tests, T-cli render | Custom / Google Fonts not supported (warning emitted). Lowercase maps to uppercase |
-| 11 | Null object layer + parenting | SEBAGIAN | Parse/write + parent matrix composition | T-core `parent_transform_moves_child` | Parent chain cycle-safe; no parent UI picker yet |
+| 10 | Text layer (`size`, `font`, `wrapWidth`, `align`, `<content>`) | SEBAGIAN | Parse/write JALAN; **real TrueType glyph rendering** via `ab_glyph` with bundled OFL fonts `Lato-Regular.ttf` (default) and `ArchivoBlack-Regular.ttf` (when the `font` descriptor names Archivo, e.g. `googlefonts?name=Archivo Black`), word wrap, alignment, real lowercase | T-core `font::tests::ttf_text_renders_real_glyphs` (real glyph coverage, anti-aliased edges, wrap, Archivo≠Lato, lowercase≠uppercase), render `gradient_fill_and_text_render`; T-cli render | Only the 2 bundled families exist: any other Google Fonts family falls back to Lato (no download/picker UI). Bitmap 5x7 font kept only as fallback library |
+| 11 | Null object layer + parenting | SEBAGIAN | Parse/write + parent matrix composition; edit op `setParent` (validates self-parent, missing id, cycles); Inspector parent picker (compiled only) | T-core `parent_transform_moves_child`, `move_keyframe_and_set_parent_ops` | Parent chain cycle-safe; parent UI is BELUM DITES (never run on device) |
 | 12 | Drawing layer (freehand strokes) | SEBAGIAN | Parse/write strokes; renders stroke quads | T-core roundtrip test | No drawing tool UI |
 | 13 | Audio layer | SEBAGIAN | Parse/write (`src`, `gain`), `gain` track | T-core roundtrip test | No playback (BLOCKED on MediaCodec work) |
-| 14 | Camera layer | SEBAGIAN | Parse/write all documented camera attributes | T-core roundtrip test | Not used by renderer (2D renderer) |
-| 15 | Nested scene (`embedScene`) | SEBAGIAN | Parse/write recursively | T-core `nested_embed_scene_roundtrips` | Not rendered (warning emitted) |
+| 14 | Camera layer | SEBAGIAN | Parse/write all documented camera attributes; visible camera layer now drives the render view: its inverse transform is applied to every layer's matrix | T-render `camera_layer_shifts_scene_view` (camera at x=+10 shifts the rect 30..70 to 20..60), T-core roundtrip test | 2D view shift only: perspective FOV, focus DOF/blur and fog are NOT applied (reference camera semantics UNVERIFIED) |
+| 15 | Nested scene (`embedScene`) | JALAN (engine) | Parse/write recursively; renderer renders the nested scene at its own size, composites it through the layer matrix (centred on the layer origin) and merges its render report; recursion limited to 6 levels | T-core `nested_embed_scene_roundtrips`; T-render `nested_embed_scene_renders_through_layer_transform` | Centred coordinate mapping is our convention (reference mapping UNVERIFIED); audio/video inside the nested scene follow their own status |
 | 16 | Layer order (z-order), reorder | JALAN | `elements` order; `reorder` op | T-core `edit::tests::effects_blending_timing_reorder_and_delete`, `z_order_and_blend_mode_affect_compositing` | UI drag-and-drop not implemented; Up/Down buttons in UI (BELUM DITES) |
 | 17 | Layer timing (`startTime`, `endTime`), visibility window | JALAN | `Element::visible_at`, `local_time`, `setTiming` op | T-core `visibility_respects_time_window`, edit tests | Timeline bar drag-resize not implemented |
 | 18 | Layer visibility (`hidden`), clipping mask attribute | JALAN (engine) | `hidden` respected in renderer; `clippingMask="true"` makes the layer clip the composite below it (the mask layer itself is not drawn); edit op `setClippingMask` | T-core roundtrip; T-render `clipping_mask_layer_clips_the_composite_below`; edit test `easing_clipping_mask_and_speed_ops` | Stacking rule of the reference app is UNVERIFIED (community docs only name the attribute); UI toggle BELUM DITES |
@@ -46,7 +46,7 @@ marked `UNVERIFIED`.
 | # | Feature | Status | Implementation | Evidence | Notes |
 |---|---------|--------|----------------|----------|-------|
 | 20 | Keyframe storage (`<kf t v e>`), normalised time | JALAN | `keyframe.rs` | T-core keyframe tests | t normalised 0..1 per real preset evidence |
-| 21 | Keyframe add / edit / delete / move | JALAN (engine) | `Track::set_keyframe`, `remove_keyframe`, `move_keyframe`; ops `keyframe`, `keyframeRemove` | T-core `add_edit_move_remove_keyframe`, edit tests | UI: add/remove at playhead (BELUM DITES); drag keyframe in UI BELUM |
+| 21 | Keyframe add / edit / delete / move | JALAN (engine) | `Track::set_keyframe`, `remove_keyframe`, `move_keyframe`; ops `keyframe`, `keyframeRemove`, `moveKeyframe` (single track or `transformAll` for the timeline); Timeline drag-a-keyframe-marker code (compiled only) | T-core `add_edit_move_remove_keyframe`, `move_keyframe_and_set_parent_ops` (move 0.0→0.25, reject move onto existing keyframe, reject missing) | Inspector add/remove and Timeline drag UI are BELUM DITES (never run on device) |
 | 22 | Linear + cubic bezier easing | JALAN | `easing.rs::cubic_bezier` | T-core: `cubic_bezier_reference_value` (0.25,0.1,0.25,1 @0.5 = 0.8024), monotone/symmetry/overshoot tests | Newton + bisection |
 | 23 | Other easing classes (bounce, elasticStep, step, cyclic, reversed) | SEBAGIAN | Written from the documented class list; serialised forms UNVERIFIED | T-core `reversed_and_step_easings` | Untested against the real app |
 | 24 | Easing changes rendered output | JALAN | — | T-core render `easing_curve_changes_rendered_position` | |
@@ -67,20 +67,20 @@ marked `UNVERIFIED`.
 |---|---------|--------|----------------|----------|-------|
 | 30 | Alpha compositing (source-over), opacity | JALAN | `blend::composite`, `Layer::composite_over` | T-core blend/render tests | Straight-alpha buffers |
 | 31 | 29 blend mode ids parsed / written | JALAN | `blend.rs::BlendMode` | T-core `all_modes_have_stable_ids` | |
-| 32 | Blend mode pixel formulas | SEBAGIAN | W3C separable + non-separable formulas; 26 modes at pixel level | T-core `separable_formulas`, `non_separable_modes`, render `z_order_and_blend_mode…`, render `mask_blend_modes_restrict_alpha_in_render` | `soft-overlay` is an approximation (UNVERIFIED); mask/clipping/exclude handled as alpha restriction only |
+| 32 | Blend mode pixel formulas | SEBAGIAN | 26 colour modes at pixel level. Soft-overlay, soft-light and vivid-light are now ported **exactly from the reference shaders** (`blend-soft-overlay.xml`, `blend-soft-light.xml`, `blend-vivid-light.xml` in the decompiled reference assets); other separable modes use the W3C formulas (cross-checked against the reference shader source: overlay, hard-light, color-burn, color-dodge, divide, subtract, linear-burn, linear-light, pin-light, diff, exclusion, lighten, darken, linear-dodge, multiply, screen) | T-core `separable_formulas`, `soft_overlay_and_vivid_light_follow_reference_shaders`, `non_separable_modes`, render `z_order_and_blend_mode…`, render `mask_blend_modes_restrict_alpha_in_render` | HSL-family modes (hue/saturation/color/luminance) use W3C HSL while the reference shaders use HSV/YUV formulas (difference UNVERIFIED); mask/clipping/exclude handled as alpha restriction only |
 | 33 | Copy Background (`lift`, adjustment layers) | SEBAGIAN | `fill=0` path implemented in renderer; `fill` nonzero approximate | T-core `copy_background_masks_lift` | |
-| 34 | Masks (layer masks, clipping) | SEBAGIAN | Clipping mask layer (`clippingMask="true"`): its coverage multiplies the alpha of the composite below and zeroes fully covered-out pixels; mask/clipping-mask/exclude blend modes restrict alpha | T-render `clipping_mask_layer_clips_the_composite_below`, `mask_blend_modes_restrict_alpha_in_render` | Effect-based masks (`maskblur`, `showMask`, `maskToLayer`), animated mask vertices and mask shape UI BELUM |
+| 34 | Masks (layer masks, clipping) | SEBAGIAN | Clipping mask layer (`clippingMask="true"`): its coverage multiplies the alpha of the composite below and zeroes fully covered-out pixels; mask/clipping-mask/exclude blend modes restrict alpha; **effect-based masks**: `maskblur` (blurs the selected mask channel into alpha), `mattechoke` (choke/feather/invert matte), shared `showMask=true` (shows alpha as grey) and `maskToLayer=false` (keeps layer alpha) parameters on every effect | T-render `clipping_mask_layer_clips_the_composite_below`, `mask_blend_modes_restrict_alpha_in_render`; T-render effects `mask_effects_and_parameters_work` | `maskblur` channel mapping and `mattechoke`/`maskToLayer` formulas are UNVERIFIED approximations; animated mask vertices and mask shape UI BELUM |
 
 ## 6. Shapes and fills
 
 | # | Feature | Status | Implementation | Evidence | Notes |
 |---|---------|--------|----------------|----------|-------|
 | 35 | Shape template catalogue (20 from reference assets) | JALAN | `data/shape_catalog.json`, `catalog.rs` | T-core `catalog_counts_match_reference_assets`, `shapes_have_expected_templates` | |
-| 36 | Shape path generation | SEBAGIAN | 18 templates in `shapes.rs` (rect, roundrect+callout tail, circle, triangle, quad, penta, poly, star, multifoil, plus, line, wideline, arrow, pie, arc, moon, teardrop, stamp) | T-core `shapes::tests::*` | `stamp` perforations not modelled; `testshape` → rect |
+| 36 | Shape path generation | JALAN (engine) | All 20 catalogue templates in `shapes.rs`: rect, roundrect (+ callout tail), circle, triangle, quad, penta, poly, star, multifoil, plus, line, wideline, arrow, pie, arc, moon, teardrop, **stamp** (rounded rect with edge perforation notches ported from the reference `stamp.xml` script), **testshape** (5-point outline with `test` notch, from `testshape.xml`) | T-core `shapes::tests::*` incl. `stamp_has_perforation_notches_and_testshape_has_notch` | `stamp` notches are modelled as even-odd circular cut-outs at the script's perforation centres (Bezier rounding of the notches not reproduced); `testshape` is deprecated in the reference |
 | 37 | Fill: solid color | JALAN | `fill_color` track | T-core render tests | |
 | 38 | Fill: gradient (linear/radial/sweep, optional stops) | JALAN (our mapping) | `GradientEval` | T-core `gradient_fill_and_text_render` | Gradient coordinate space is UNVERIFIED; multi-stop attribute names guessed from community notes |
-| 39 | Fill: media (image/video) | BELUM | — | — | |
-| 40 | Border / shadow / glow / path-stroke decorations | SEBAGIAN | Parse/write (attribute bag) | T-core roundtrip | Not rendered |
+| 39 | Fill: media (image/video) | JALAN (engine, still images) | `<fillImage value="uri"/>` parsed/written (`Element::fill_media`); `assets::load_png` decodes PNG to RGBA; `assets::load_assets` resolves scene media files; `render_frame_with_assets` samples the image into the shape bbox for `fillType="media"` (bilinear, clamped edges); CLI `render`/`gif` load assets relative to the XML file; missing asset warns and falls back to fill colour | T-core roundtrip; T-render `media_fill_samples_the_loaded_image` (left half red pixel, right half blue pixel, missing asset warns) | PNG still images only; JPEG and video fills are not decoded; `mediaFillMode` other than stretch UNVERIFIED/not implemented; Android UI does not yet load device media |
+| 40 | Border / shadow / glow / path-stroke decorations | JALAN (engine) | Parse/write; renderer draws them as real pixel operations: shadow + glow composited behind the layer (mask shifted by `offset`, blurred, `hardness` powers the falloff, colour × `opacity`); border + path-stroke drawn on top using supersampled distance-to-edge coverage with `direction` inside/outside/centered and `enabled=false` respected; `size` scaled by the layer matrix | T-core roundtrip; T-render `decorations_render_border_and_shadow` (white inside border at the edge, red centre; shadow darkens the area below the rect) | Exact reference `hardness`/`size`/warp formula is UNVERIFIED (community docs list the attributes only); decorations apply to shape/text-path layers (not to embedded scenes or TTF text masks) |
 | 41 | Shape parameters editable / animatable | JALAN (engine) | `shapeParam`, `keyframe {kind:"shape"}` | T-core edit tests | UI slider for shape params BELUM |
 
 ## 7. Effects and shaders
@@ -89,7 +89,7 @@ marked `UNVERIFIED`.
 |---|---------|--------|----------------|----------|-------|
 | 42 | Effect catalogue (315 ids, categories, parameter definitions) | JALAN | `data/effect_catalog.json` (generated from decompiled assets) | T-core `catalog::tests::*` | Only metadata; no shader code |
 | 43 | Add / remove effect, set parameter, keyframe parameter (engine) | JALAN | `effectAdd`, `effectRemove`, `effectParam`, `keyframe {kind:"effect"}` | T-core edit tests | |
-| 44 | Effect execution in renderer | SEBAGIAN | **28 exact** (gaussianblur, boxblur, boxblur2, boxblur3, fastboxblur, brightcont, brightcont2, invert, exposure, mosaic, pixelate, sharpen, unsharpmask, noise3, vignette, coloradj, hueshift, threshold, fade, lumakey, chromakey, highlightshadow, wavewarp, swirl, zoomblur, channelmap, dblur, feather) + `lift` (special) + **24 approximate** (softglow, colortemperature, colortune, colorbalance, colortint, colorize, palettemap, mirror, tile, findedges, satvib, channelmaphsv, dissolve, wipe, wipe2, flicker, flicker2, blink, blink2, transform, colorhot, colorhot2, flip, noise) | T-core `every_implemented_effect_runs_with_defaults` (each id exists in the catalogue and runs with catalogue defaults), `color_and_matte_effects_do_the_expected_pixel_math`, `geometric_effects_move_pixels`, `new_effects_do_the_expected_pixel_math`, render tests | **53 of 315**. Remaining 262 are reported in `unimplemented_effects` (never silently ignored). Parameter ids/types/defaults come from the embedded catalogue; exact reference formulas for the 24 approximate effects are UNVERIFIED |
+| 44 | Effect execution in renderer | SEBAGIAN | **30 exact** (gaussianblur, boxblur, boxblur2, boxblur3, fastboxblur, brightcont, brightcont2, invert, exposure, mosaic, pixelate, sharpen, unsharpmask, noise3, vignette, coloradj, hueshift, threshold, fade, lumakey, chromakey, highlightshadow, wavewarp, swirl, zoomblur, channelmap, dblur, feather, glow, inner-glow) + `lift` (special) + **27 approximate** (softglow, colortemperature, colortune, colorbalance, colortint, colorize, palettemap, mirror, tile, findedges, satvib, channelmaphsv, dissolve, wipe, wipe2, flicker, flicker2, blink, blink2, transform, colorhot, colorhot2, flip, noise, maskblur, mattechoke, shadow) | T-core `every_implemented_effect_runs_with_defaults` (each id exists in the catalogue and runs with catalogue defaults), `color_and_matte_effects_do_the_expected_pixel_math`, `geometric_effects_move_pixels`, `new_effects_do_the_expected_pixel_math`, `mask_effects_and_parameters_work`, render tests | **58 of 315**. Remaining 257 are reported in `unimplemented_effects` (never silently ignored). Reference GLSL shaders for all 315 effects exist in `reference/am-docs/decompiled_apk/assets/effects/*.xml` and can be ported one by one; exact formulas for the 27 approximate effects are UNVERIFIED |
 | 45 | Parameter metadata for all effects | JALAN | `catalog.rs` | T-core | Defaults/ranges/tags available to UI |
 | 46 | Shader (GLSL/wgpu) pipeline | BELUM | — | — | CPU renderer only |
 
@@ -111,16 +111,20 @@ successfully into a signed APK (`app-debug.apk`, classes.dex + resources + 3 ABI
 but the app has never been installed or run on a device/emulator, so no behaviour is verified.
 Session 4 adds the Graph tab (Bezier curve editor), clipping-mask and speed controls,
 more blend-mode buttons and an "Export MP4" button; CI run 52332179005 (commit a84e01a)
-compiled them into the APK, but nothing was run on a device.
+compiled them into the APK, but nothing was run on a device. Session 5 adds pinch/pan
+preview, timeline drag for keyframes and layer edges, parent picker, shape-parameter
+sliders (from the new `shapeParams` summary JSON), `setParent`/`moveKeyframe` view-model
+calls and real TTF fonts in engine text; these are compiled by CI only and are still
+**BELUM DITES**.
 
 | # | Feature | Status | Implementation | Evidence | Notes |
 |---|---------|--------|----------------|----------|-------|
 | 53 | App shell, Material3 dark theme, navigation dashboard ↔ editor | BELUM DITES | `MainActivity.kt` | T-none | |
 | 54 | Project dashboard (create with name/size/duration/fps, open, delete) | BELUM DITES | `ui/DashboardScreen.kt` | T-none | |
 | 55 | Editor: preview, play/pause, time readout, undo/redo, save, export PNG / GIF / MP4 | BELUM DITES | `ui/EditorScreen.kt`, `EditorViewModel.kt`, `engine/Mp4Exporter.kt` | T-none | MP4/GIF export code compiled, never executed |
-| 56 | Timeline (layer bars, keyframe markers, playhead scrub) | BELUM DITES | `ui/EditorScreen.kt::Timeline` | T-none | Drag keyframe / resize layer / drag reorder BELUM |
+| 56 | Timeline (layer bars, keyframe markers, playhead scrub) | BELUM DITES | `ui/EditorScreen.kt::Timeline` (scrub, drag keyframe marker → `moveKeyframe`, drag selected bar edge → `setTiming`), `EditorViewModel.moveLayerKeyframe`/`setLayerTiming` | T-none | Drag-reorder of layer rows still BELUM (Up/Down buttons only); UI never run |
 | 57 | Layers tab (add rect/circle/star/triangle/plus/text/null, select, reorder, delete) | BELUM DITES | `ui/EditorScreen.kt::LayersTab` | T-none | |
-| 58 | Inspector (position, opacity, scale, rotation sliders, keyframe buttons, timing, speed, blend modes incl. mask/clipping-mask/exclude, clipping-mask toggle) | BELUM DITES | `ui/EditorScreen.kt::InspectorTab` | T-none | |
+| 58 | Inspector (position, opacity, scale, rotation sliders, keyframe buttons, timing, speed, blend modes incl. mask/clipping-mask/exclude, clipping-mask toggle) | BELUM DITES | `ui/EditorScreen.kt::InspectorTab` + parent picker (`setParent`) + shape-parameter sliders (`shapeParam`) | T-none | Preview pinch/pan zoom in `PreviewArea` (compiled only) |
 | 59 | Effects tab (add from 315 catalogue with search, params, remove, keyframe param) | BELUM DITES | `ui/EditorScreen.kt::EffectsTab` | T-none | |
 | 60 | JNI bridge Kotlin ↔ Rust | BELUM DITES | `engine/RustEngine.kt`, `crates/rusone-jni` (incl. `nativeTrackJson` for the graph editor) | JNI crate compiles on host (`cargo build --release -p rusone-jni`); no JVM call executed | |
 | 61 | App icon (original, inspired by supplied logo) | BELUM DITES | `res/drawable/ic_launcher_foreground.xml`, adaptive icon | Not rendered/viewed (no Android tooling) | |
@@ -143,13 +147,13 @@ compiled them into the APK, but nothing was run on a device.
 ## Counter
 
 Total tracked rows: 66.
-- **JALAN: 33** — rows 1, 2, 3, 4, 5, 6, 7, 9, 16, 17, 18, 19, 20, 21, 22, 24, 26, 27, 28, 29, 30, 31, 35, 37, 38, 41, 42, 43, 45, 47, 48, 50, 65
-- **SEBAGIAN: 16** — rows 10, 11, 12, 13, 14, 15, 23, 25, 32, 33, 34, 36, 40, 44, 63, 66
+- **JALAN: 37** — rows 1, 2, 3, 4, 5, 6, 7, 9, 15, 16, 17, 18, 19, 20, 21, 22, 24, 26, 27, 28, 29, 30, 31, 35, 36, 37, 38, 39, 40, 41, 42, 43, 45, 47, 48, 50, 65
+- **SEBAGIAN: 13** — rows 10, 11, 12, 13, 14, 23, 25, 32, 33, 34, 44, 63, 66
 - **BELUM DITES: 11** — rows 49, 53–62 (MP4 export and Android UI/app rows: compiled into APK, never run on a device)
-- **BELUM: 5** — rows 39, 46, 51, 52, 64
+- **BELUM: 4** — rows 46, 51, 52, 64
 - **BLOCKED: 1** — row 8
 
-33 + 16 + 11 + 5 + 1 = 66. Progress: **33/66 = 50.0% JALAN** (engine-level features count
+37 + 13 + 11 + 4 + 1 = 66. Progress: **37/66 = 56.1% JALAN** (engine-level features count
 as JALAN only where a passing test or CLI run exists; Android UI rows are BELUM DITES
 until the app is actually run on a device). Session 2: GIF export row 50 moved BELUM →
 JALAN (engine). Session 3: row 65 moved BELUM DITES → JALAN (CI run 52308507366 success);
@@ -159,3 +163,9 @@ rendering and row 26 speed-map evaluation moved SEBAGIAN → JALAN (engine, test
 row 25 graph editor and row 34 masks moved BELUM → SEBAGIAN (engine + compiled UI, UI
 untested on device); row 49 MP4 export moved BELUM → BELUM DITES (MediaCodec/MediaMuxer
 code compiled in CI run 52332179005, never executed); row 44 effects 35 → 53 of 315.
+Session 5: row 15 nested scene, row 36 shape templates (stamp/testshape), row 39 media
+fill (PNG) and row 40 border/shadow/glow/path-stroke moved to JALAN (engine) with render
+tests; row 14 camera now renders a 2D view matrix; row 10 text uses real TTF glyphs;
+row 21 adds `moveKeyframe`; row 32 soft-overlay/soft-light/vivid-light ported exactly
+from reference shaders; row 34 adds `maskblur`/`mattechoke`/`showMask`/`maskToLayer`;
+row 44 effects 53 → 58 of 315. Android UI rows 53–62 stay BELUM DITES (CI compile only).

@@ -40,7 +40,11 @@ fn main() -> ExitCode {
             let time_ms: f32 = args[2].parse().map_err(|_| "time_ms must be a number".to_string())?;
             let w: u32 = args.get(4).and_then(|v| v.parse().ok()).unwrap_or(scene.export_width.max(1) as u32);
             let h: u32 = args.get(5).and_then(|v| v.parse().ok()).unwrap_or(scene.export_height.max(1) as u32);
-            let (png, report) = rusone_render::render_png(&scene, time_ms, w, h)?;
+            let base = std::path::Path::new(&args[1]).parent().unwrap_or_else(|| std::path::Path::new("."));
+            let assets = rusone_render::assets::load_assets(&scene, base);
+            let frame = rusone_render::render_frame_with_assets(&scene, time_ms, w, h, &assets);
+            let report = frame.report.clone();
+            let png = frame.to_png()?;
             std::fs::write(&args[3], &png).map_err(|e| e.to_string())?;
             println!(
                 "wrote {} ({} bytes, {}x{}) rendered_elements={} unimplemented={:?} approximate={:?} warnings={:?}",
@@ -53,7 +57,18 @@ fn main() -> ExitCode {
             let fps: f32 = args[3].parse().map_err(|_| "fps must be a number".to_string())?;
             let w: u32 = args.get(4).and_then(|v| v.parse().ok()).unwrap_or(scene.export_width.max(1) as u32);
             let h: u32 = args.get(5).and_then(|v| v.parse().ok()).unwrap_or(scene.export_height.max(1) as u32);
-            let (gif, report) = rusone_render::render_gif(&scene, fps, w, h)?;
+            let base = std::path::Path::new(&args[1]).parent().unwrap_or_else(|| std::path::Path::new("."));
+            let assets = rusone_render::assets::load_assets(&scene, base);
+            let frames = rusone_core::eval::frame_times(&scene, fps)
+                .into_iter()
+                .map(|t| (t, rusone_render::render_frame_with_assets(&scene, t, w, h, &assets)))
+                .collect::<Vec<_>>();
+            if frames.is_empty() {
+                return Err("gif export: the scene produces no frames".into());
+            }
+            let report = frames[0].1.report.clone();
+            let only: Vec<rusone_render::Frame> = frames.into_iter().map(|(_, f)| f).collect();
+            let gif = rusone_render::gif::encode_gif(&only, fps)?;
             std::fs::write(&args[2], &gif).map_err(|e| e.to_string())?;
             println!(
                 "wrote {} ({} bytes, {}x{}, {} fps) rendered_elements={} unimplemented={:?} approximate={:?} warnings={:?}",

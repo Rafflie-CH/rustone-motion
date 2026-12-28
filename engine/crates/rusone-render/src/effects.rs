@@ -17,6 +17,7 @@
 //! `lift` is handled by the renderer because it reads the composite below the layer.
 
 use crate::Layer;
+use rusone_core::blend::BlendMode;
 use rusone_core::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,7 +47,7 @@ fn pcolor(params: &[(String, Value)], name: &str) -> Option<[f32; 4]> {
 }
 
 /// Box blur on straight RGBA using premultiplied intermediate values (no dark halos).
-fn box_blur(layer: &mut Layer, radius: i32) {
+pub(crate) fn box_blur(layer: &mut Layer, radius: i32) {
     if radius <= 0 {
         return;
     }
@@ -266,7 +267,41 @@ fn hue_tint(params: &[(String, Value)], name: &str) -> Option<[f32; 3]> {
 /// pixel-space parameters that the reference defines relative to the canvas.
 /// `local_t` is the element's normalised local time (0..1) and `dur_ms` its duration,
 /// used by time-relative effects such as `fade`.
+///
+/// Parameters shared by many effect shaders are handled here:
+/// - `showMask=true`: the mask (alpha channel) is shown as a grey image, alpha forced to 1.
+/// - `maskToLayer=false`: the effect may change RGB but the original layer alpha is kept.
 pub fn apply(
+    id: &str,
+    params: &[(String, Value)],
+    layer: &mut Layer,
+    out_w: u32,
+    time_ms: f32,
+    local_t: f32,
+    dur_ms: f32,
+) -> Outcome {
+    let show_mask = pb(params, "showMask", false);
+    let mask_to_layer = param(params, "maskToLayer").map(|v| v.as_bool());
+    let orig_alpha: Vec<f32> = layer.px.iter().map(|p| p[3]).collect();
+    let outcome = apply_inner(id, params, layer, out_w, time_ms, local_t, dur_ms);
+    if outcome == Outcome::Unimplemented {
+        return outcome;
+    }
+    if mask_to_layer == Some(false) {
+        for (p, a) in layer.px.iter_mut().zip(orig_alpha.iter()) {
+            p[3] = *a;
+        }
+    }
+    if show_mask {
+        for p in layer.px.iter_mut() {
+            let m = p[3].clamp(0.0, 1.0);
+            *p = [m, m, m, 1.0];
+        }
+    }
+    outcome
+}
+
+fn apply_inner(
     id: &str,
     params: &[(String, Value)],
     layer: &mut Layer,
@@ -1057,9 +1092,120 @@ pub fn apply(
             // APPROXIMATE (2D): card flip around the vertical centre; angle in decidegrees.
             let angle = pf(params, "angle", 0.0).to_radians();
             let k = angle.cos().abs().max(0.02);
-            let (w, h) = (layer.w as f32, layer.h as f32);
+            let w = layer.w as f32;
             let src = layer.clone();
             resample(layer, &src, move |x, y| ((x - w * 0.5) / k + w * 0.5, y));
+            Outcome::Approximate
+        }
+        "maskblur" => {
+            // APPROXIMATE: blurs the selected mask channel and writes it into alpha.
+            // channel selector: 0 = alpha, 1 = red, 2 = green, 3 = blue (UNVERIFIED mapping).
+            let strength = pf(params, "strength", 0.35);
+            let channel = pf(params, "channel", 0.0).round().clamp(0.0, 3.0) as usize;
+            let radius = (strength * 100.0 * scale).round().max(1.0) as i32;
+            let mut mask = Layer::new(layer.w, layer.h);
+            for (m, p) in mask.px.iter_mut().zip(layer.px.iter()) {
+                let v = match channel {
+                    1 => p[0],
+                    2 => p[1],
+                    3 => p[2],
+                    _ => p[3],
+                };
+                *m = [v, v, v, v];
+            }
+            box_blur(&mut mask, radius);
+            for (p, m) in layer.px.iter_mut().zip(mask.px.iter()) {
+                p[3] = m[3].clamp(0.0, 1.0);
+            }
+            Outcome::Approximate
+        }
+        "mattechoke" => {
+            // APPROXIMATE: chokes / feathers the alpha matte then optionally inverts it.
+            let choke = pf(params, "choke", 5.0);
+            let feather = pf(params, "feather", 0.0).max(0.0);
+            let invert = pb(params, "invert", false);
+            let radius = ((choke.abs() * scale) * 0.5).round().max(1.0) as i32;
+            let mut mask = Layer::new(layer.w, layer.h);
+            for (m, p) in mask.px.iter_mut().zip(layer.px.iter()) {
+                *m = [p[3], p[3], p[3], p[3]];
+            }
+            box_blur(&mut mask, radius);
+            let lo = (0.5 - feather * 0.5).clamp(0.0, 0.5);
+            let hi = (0.5 + feather * 0.5).clamp(0.5, 1.0);
+            for (p, m) in layer.px.iter_mut().zip(mask.px.iter()) {
+                let a = m[3].clamp(0.0, 1.0);
+                let s = ((a - lo) / (hi - lo).max(1e-4)).clamp(0.0, 1.0);
+                p[3] = if invert { 1.0 - s } else { s };
+            }
+            Outcome::Approximate
+        }
+        "glow" => {
+            // com.alightcreative.glow: outer glow behind the layer.
+            let radius = (pf(params, "radius", 100.0) * scale).round().max(1.0) as i32;
+            let alpha = pf(params, "alpha", 0.75);
+            let hardness = pf(params, "hardness", 0.5).clamp(0.0, 1.0);
+            let color = pcolor(params, "color").unwrap_or([1.0, 1.0, 1.0, 0.67]);
+            let original = Layer { w: layer.w, h: layer.h, px: layer.px.clone() };
+            box_blur(layer, radius);
+            let mut glow = Layer::new(layer.w, layer.h);
+            for i in 0..glow.px.len() {
+                let a = layer.px[i][3].clamp(0.0, 1.0);
+                let shaped = a.powf(1.0 + hardness * 3.0);
+                glow.px[i] = [color[0], color[1], color[2], (shaped * alpha).clamp(0.0, 1.0)];
+            }
+            glow.composite_over(&original, 1.0, BlendMode::Normal);
+            *layer = glow;
+            Outcome::Applied
+        }
+        "inner-glow" => {
+            // com.alightcreative.inner-glow: glow inside the layer edges.
+            let radius = (pf(params, "radius", 50.0) * scale).round().max(1.0) as i32;
+            let alpha = pf(params, "alpha", 0.75);
+            let hardness = pf(params, "hardness", 0.2).clamp(0.0, 1.0);
+            let color = pcolor(params, "color").unwrap_or([1.0, 1.0, 1.0, 0.67]);
+            let original = layer.px.clone();
+            box_blur(layer, radius);
+            let blurred = layer.px.clone();
+            for (i, p) in layer.px.iter_mut().enumerate() {
+                let o = original[i];
+                if o[3] <= 1e-5 {
+                    *p = [0.0, 0.0, 0.0, 0.0];
+                    continue;
+                }
+                let edge = (1.0 - blurred[i][3].clamp(0.0, 1.0)).powf(1.0 + hardness * 3.0);
+                let k = (edge * alpha).clamp(0.0, 1.0);
+                p[0] = o[0] * (1.0 - k) + color[0] * k;
+                p[1] = o[1] * (1.0 - k) + color[1] * k;
+                p[2] = o[2] * (1.0 - k) + color[2] * k;
+                p[3] = o[3];
+            }
+            Outcome::Applied
+        }
+        "shadow" => {
+            // com.alightcreative.effects.shadow: blurred copy shifted by sdx/sdy behind.
+            let radius = (pf(params, "radius", 5.0) * scale).round().max(1.0) as i32;
+            let sdx = pf(params, "sdx", 5.0) * scale;
+            let sdy = pf(params, "sdy", 5.0) * scale;
+            let original = Layer { w: layer.w, h: layer.h, px: layer.px.clone() };
+            let (w, h) = (layer.w as i32, layer.h as i32);
+            let mut shadow = Layer::new(layer.w, layer.h);
+            let dxi = sdx.round() as i32;
+            let dyi = sdy.round() as i32;
+            for y in 0..h {
+                for x in 0..w {
+                    let sx_i = x - dxi;
+                    let sy_i = y - dyi;
+                    if sx_i >= 0 && sy_i >= 0 && sx_i < w && sy_i < h {
+                        let a = original.px[(sy_i * w + sx_i) as usize][3];
+                        if a > 1e-5 {
+                            shadow.px[(y * w + x) as usize] = [0.0, 0.0, 0.0, a];
+                        }
+                    }
+                }
+            }
+            box_blur(&mut shadow, radius);
+            shadow.composite_over(&original, 1.0, BlendMode::Normal);
+            *layer = shadow;
             Outcome::Approximate
         }
         "noise" => {
@@ -1182,10 +1328,15 @@ mod tests {
             "colortune", "colorbalance", "colortint", "colorize", "palettemap", "mirror",
             "tile", "findedges", "satvib", "channelmap", "channelmaphsv", "dissolve", "wipe",
             "wipe2", "dblur", "boxblur3", "feather", "flicker", "flicker2", "blink", "blink2",
-            "transform", "colorhot", "colorhot2", "flip", "noise",
+            "transform", "colorhot", "colorhot2", "flip", "noise", "maskblur", "mattechoke",
+            "com.alightcreative.glow", "com.alightcreative.inner-glow", "shadow",
         ];
         for short in implemented {
-            let id = format!("com.alightcreative.effects.{short}");
+            let id = if short.contains('.') {
+                short.to_string()
+            } else {
+                format!("com.alightcreative.effects.{short}")
+            };
             assert!(
                 rusone_core::catalog::effect(&id).is_some(),
                 "{id} must exist in the 315-effect catalogue"
@@ -1331,6 +1482,118 @@ mod tests {
         apply("com.alightcreative.effects.noise", &[("amount".into(), Value::Float(1.0)), ("mono".into(), Value::Bool(true))], &mut l, 1080, 0.0, 0.0, 1000.0);
         assert_ne!(l.px, before);
         assert!(l.px.iter().all(|p| p[3] == 1.0));
+    }
+
+    #[test]
+    fn mask_effects_and_parameters_work() {
+        // showMask turns alpha into grey and forces alpha to 1.
+        let mut l = Layer::filled(2, 2, [1.0, 0.0, 0.0, 0.5]);
+        apply(
+            "com.alightcreative.effects.invert",
+            &[("showMask".into(), Value::Bool(true))],
+            &mut l,
+            1080,
+            0.0,
+            0.0,
+            1000.0,
+        );
+        assert!((l.px[0][0] - 0.5).abs() < 1e-6 && (l.px[0][3] - 1.0).abs() < 1e-6, "showMask: {:?}", l.px[0]);
+        // maskToLayer=false keeps the original alpha even when the effect changes alpha.
+        let mut l = Layer::new(8, 8);
+        for x in 0..8u32 {
+            l.px[x as usize] = [1.0, 1.0, 1.0, 1.0];
+        }
+        let out = apply(
+            "com.alightcreative.effects.maskblur",
+            &[
+                ("strength".into(), Value::Float(0.5)),
+                ("maskToLayer".into(), Value::Bool(false)),
+            ],
+            &mut l,
+            80,
+            0.0,
+            0.0,
+            1000.0,
+        );
+        assert_eq!(out, Outcome::Approximate);
+        assert!(l.px.iter().all(|p| p[3] == 1.0 || p[3] == 0.0));
+        // maskblur spreads a bright channel into neighbour alpha and writes it to alpha.
+        let mut l = Layer::new(8, 8);
+        l.px[0] = [1.0, 0.0, 0.0, 1.0];
+        for i in 1..64 {
+            l.px[i] = [0.0, 0.0, 0.0, 0.0];
+        }
+        let out = apply(
+            "com.alightcreative.effects.maskblur",
+            &[("strength".into(), Value::Float(0.5)), ("channel".into(), Value::Float(1.0))],
+            &mut l,
+            8,
+            0.0,
+            0.0,
+            1000.0,
+        );
+        assert_eq!(out, Outcome::Approximate);
+        assert!(l.px[1][3] > 0.0 && l.px[1][3] < 1.0, "red channel blurred into neighbour alpha: {:?}", l.px[1]);
+        // mattechoke with feather 0 chokes low alpha to zero; invert flips it.
+        let mut l = Layer::filled(4, 4, [1.0, 0.0, 0.0, 0.2]);
+        apply(
+            "com.alightcreative.effects.mattechoke",
+            &[("choke".into(), Value::Float(5.0)), ("feather".into(), Value::Float(0.0))],
+            &mut l,
+            1080,
+            0.0,
+            0.0,
+            1000.0,
+        );
+        assert!(l.px.iter().all(|p| p[3] < 0.05), "low alpha chokes to zero: {:?}", l.px[0]);
+        let mut l = Layer::filled(4, 4, [1.0, 0.0, 0.0, 0.2]);
+        apply(
+            "com.alightcreative.effects.mattechoke",
+            &[
+                ("choke".into(), Value::Float(5.0)),
+                ("feather".into(), Value::Float(0.0)),
+                ("invert".into(), Value::Bool(true)),
+            ],
+            &mut l,
+            1080,
+            0.0,
+            0.0,
+            1000.0,
+        );
+        assert!(l.px.iter().all(|p| p[3] > 0.95), "invert: {:?}", l.px[0]);
+        // glow expands the layer alpha outside the original shape.
+        let mut l = Layer::new(32, 32);
+        l.px[16 * 32 + 16] = [1.0, 1.0, 1.0, 1.0];
+        let out = apply(
+            "com.alightcreative.glow",
+            &[("radius".into(), Value::Float(20.0)), ("alpha".into(), Value::Float(0.75))],
+            &mut l,
+            640,
+            0.0,
+            0.0,
+            1000.0,
+        );
+        assert_eq!(out, Outcome::Applied);
+        assert!(l.px[16 * 32 + 19][3] > 0.0, "glow spreads outside: {:?}", l.px[16 * 32 + 19]);
+        // shadow keeps the original pixel and adds dark alpha below it.
+        let mut l = Layer::new(32, 32);
+        l.px[10 * 32 + 16] = [1.0, 0.0, 0.0, 1.0];
+        let out = apply(
+            "com.alightcreative.effects.shadow",
+            &[
+                ("radius".into(), Value::Float(3.0)),
+                ("sdx".into(), Value::Float(0.0)),
+                ("sdy".into(), Value::Float(6.0)),
+            ],
+            &mut l,
+            1080,
+            0.0,
+            0.0,
+            1000.0,
+        );
+        assert_eq!(out, Outcome::Approximate);
+        assert_eq!(l.px[10 * 32 + 16], [1.0, 0.0, 0.0, 1.0]);
+        assert!(l.px[16 * 32 + 16][3] > 0.0, "shadow below: {:?}", l.px[16 * 32 + 16]);
     }
 
     #[test]

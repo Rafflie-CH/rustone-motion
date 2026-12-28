@@ -19,8 +19,8 @@
         │                                                                          │
         │   rusone-core                          rusone-render                       │
         │   ├ model.rs   Scene / Element / ...   ├ shapes.rs  (template outlines)   │
-        │   ├ xml.rs     AM scene XML R/W        ├ font.rs    (5x7 bitmap font)     │
-        │   ├ effects.rs (36 CPU effect ids)    │
+        │   ├ xml.rs     AM scene XML R/W        ├ font.rs    (TTF via ab_glyph)    │
+        │   ├ effects.rs (58 CPU effect ids)    ├ assets.rs  (PNG media loader)      │
         │   ├ gif.rs     (GIF89a + LZW encoder) │
         │   ├ easing.rs  cubic bezier etc.       └ lib.rs     (rasteriser, compose, │
         │   ├ transform.rs 2D affine matrix                 PNG encoder)           │
@@ -65,7 +65,13 @@ Per frame at time `t` (ms):
 4. Build content:
    - Shape: parameters = template defaults from catalogue + evaluated `<property>` tracks;
      outline from `shapes::paths`; colour from `fillColor` or `gradient`.
-   - Text: glyph rectangles from the built-in bitmap font.
+   - Text: real TrueType glyphs (`ab_glyph`, bundled Lato / Archivo Black) rasterised
+     into an alpha-coverage mask and composited through the layer matrix with the fill
+     colour; 5x7 bitmap font kept only as a library fallback.
+   - EmbedScene: nested scene rendered recursively at its own size, composited through
+     the layer matrix (centred on the layer origin), render report merged.
+   - Media fill (`fillType="media"`): image from `assets::load_assets` sampled into the
+     shape bbox.
    - Drawing: stroke segment quads.
 5. Rasterise into a layer: 4x4 supersampling, pixels mapped through the inverse matrix to
    local space, even-odd inside test; colour evaluated at the pixel centre.
@@ -76,9 +82,15 @@ Per frame at time `t` (ms):
    copy of the composite below, alpha multiplied by the layer's coverage mask. Other
 effects run on the layer buffer (`effects::apply(id, params, layer, out_w, time_ms,
    local_t, dur_ms)`; time-relative effects such as `fade` use the element-local time).
-   Implemented: 28 exact + 24 approximate ids (see `FITUR.md` row 44).
-8. Composite layer over the canvas with `opacity` and `blendMode` using W3C source-over
-   with blend function. `mask`, `clipping-mask` and `exclude` restrict alpha only.
+   Implemented: 58 of 315 ids (30 exact + 27 approximate + `lift`; see `FITUR.md`
+   row 44). Shared `showMask` / `maskToLayer` params are handled in the wrapper.
+   Decorations (border / path-stroke / shadow / glow) are drawn around the rasterised
+   layer before effects.
+8. Active camera layer: its inverse matrix is multiplied into every layer's view matrix
+   (2D; FOV/DOF/fog not applied).
+9. Composite layer over the canvas with `opacity` and `blendMode` using W3C source-over
+   with blend function (soft-overlay, soft-light, vivid-light exact from reference
+   shaders). `mask`, `clipping-mask` and `exclude` restrict alpha only.
 
 Output: `Frame { width, height, rgba: Vec<u8> }`, `Frame::to_png()`.
 
@@ -104,8 +116,9 @@ Output: `Frame { width, height, rgba: Vec<u8> }`, `Frame::to_png()`.
 
 ## Not in this architecture yet
 
-- wgpu GPU renderer and shader pipeline (required by the project stack; not implemented).
+- wgpu GPU renderer and shader pipeline (required by the project stack; CPU renderer
+  only — all effects/shader logic is ported from the reference GLSL by hand).
 - Video/audio decode and import (required; not implemented).
-- Real font rasterisation (TrueType / Google Fonts).
-- Effect-based masks (`maskblur`, `showMask`, `maskToLayer`), camera, nested scene
-  rendering.
+- More than two bundled font families / Google Fonts download; JPEG and video media fill.
+- Perspective camera (FOV / DOF / fog), animated mask vertices and mask shape UI.
+- 257 of 315 effects.
