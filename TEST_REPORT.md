@@ -454,4 +454,23 @@ rusone-render: 42 passed; 0 failed   (was 41)
 
 Known limits: `solidmatte` `screenSpace` not modelled; `offset` seam sampled with clamped
 bilinear; `replacecolor`/`rgbsep` follow the shader algebra literally on premultiplied
-samples. CI/Release v0.3.1 evidence: added below after the tag run.
+samples.
+
+### CI and Release v0.3.1 (commit 55fa12a, tag v0.3.1)
+
+- Push run 52357129957 (`main`): **success**; tag run 52357134536 (`v0.3.1`): **success**.
+- Release: https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.3.1 (published
+  2026-12-28T18:24:49Z), assets `app-debug.apk` (15,773,924 B) and `apk.sha256`.
+- Verified from the downloaded APK:
+  ```
+  sha256sum app-debug.apk   c5f47580b713f494876015f69af943fb241fe663cbdd3477d093374315fa6658
+  apk.sha256 (asset)        same value
+  apksigner.log (CI artifact): Verifies; v2 scheme true; 1 signer CN=Android Debug
+    certificate SHA-256: 971ad013cfe4314ca6cce7323367a2fc2c69cdccc89ee3871ba7c6ec58cf3893
+  classes.dex … classes6.dex
+  lib/arm64-v8a/librusone_jni.so    2,343,584 B  data offset % 16384 = 0
+  lib/armeabi-v7a/librusone_jni.so  2,011,956 B  data offset % 16384 = 0
+  lib/x86_64/librusone_jni.so       2,511,424 B  data offset % 16384 = 0
+  artifacts: rusone-motion-apk 11,613,074 B; rust-tests-log 2,338 B (CI: 57 core + 42 render)
+  ```
+- Still **debug-signed** (`RUSONE_*` secrets missing), not installed/run on a device.
