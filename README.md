@@ -16,7 +16,7 @@ engine/                     Rust workspace
                             edit operations (JSON ops)
   crates/rusone-render/     CPU software renderer (shape rasteriser, TrueType text via
                             ab_glyph with bundled Lato / Archivo Black, nested scenes,
-                            camera view, decorations, PNG media fill, 58 CPU effects,
+                            camera view, decorations, PNG media fill, 65 CPU effects,
                             PNG/GIF encoders)
   crates/rusone-jni/        JNI facade for Android (lib rusone_jni.so)
   crates/rusone-cli/        `rusone` CLI: info / roundtrip / render / catalog
@@ -30,7 +30,7 @@ docs/                       Reference sources and notes
 ## Local checks
 
 ```bash
-# Rust engine tests (98 tests: 57 core + 41 render)
+# Rust engine tests (99 tests: 57 core + 42 render)
 cargo test --workspace --manifest-path engine/Cargo.toml
 
 # CLI end to end: inspect, round-trip and render the demo project

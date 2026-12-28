@@ -20,7 +20,7 @@
         │   rusone-core                          rusone-render                       │
         │   ├ model.rs   Scene / Element / ...   ├ shapes.rs  (template outlines)   │
         │   ├ xml.rs     AM scene XML R/W        ├ font.rs    (TTF via ab_glyph)    │
-        │   ├ effects.rs (58 CPU effect ids)    ├ assets.rs  (PNG media loader)      │
+        │   ├ effects.rs (65 CPU effect ids)    ├ assets.rs  (PNG media loader)      │
         │   ├ gif.rs     (GIF89a + LZW encoder) │
         │   ├ easing.rs  cubic bezier etc.       └ lib.rs     (rasteriser, compose, │
         │   ├ transform.rs 2D affine matrix                 PNG encoder)           │
@@ -82,7 +82,7 @@ Per frame at time `t` (ms):
    copy of the composite below, alpha multiplied by the layer's coverage mask. Other
 effects run on the layer buffer (`effects::apply(id, params, layer, out_w, time_ms,
    local_t, dur_ms)`; time-relative effects such as `fade` use the element-local time).
-   Implemented: 58 of 315 ids (30 exact + 27 approximate + `lift`; see `FITUR.md`
+   Implemented: 65 of 315 ids (37 exact + 27 approximate + `lift`; see `FITUR.md`
    row 44). Shared `showMask` / `maskToLayer` params are handled in the wrapper.
    Decorations (border / path-stroke / shadow / glow) are drawn around the rasterised
    layer before effects.
@@ -121,4 +121,4 @@ Output: `Frame { width, height, rgba: Vec<u8> }`, `Frame::to_png()`.
 - Video/audio decode and import (required; not implemented).
 - More than two bundled font families / Google Fonts download; JPEG and video media fill.
 - Perspective camera (FOV / DOF / fog), animated mask vertices and mask shape UI.
-- 257 of 315 effects.
+- 250 of 315 effects.

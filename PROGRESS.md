@@ -1,6 +1,24 @@
 # PROGRESS
 
-Last updated: 2026-12-28 (session 5). Read this file first in every session.
+Last updated: 2026-12-28 (session 6). Read this file first in every session.
+
+## Session 6 (2026-12-28) — 7 shader-ported effects, v0.3.1
+
+- `effects.rs`: `solidcolor`, `solidmatte`, `rgb-gamma`, `rgbsep`, `offset`,
+  `replacecolor`, `spotcolor` ported from `reference/am-docs/decompiled_apk/assets/effects/`
+  shaders → **65 of 315** effects (37 exact + 27 approx + `lift`). Helpers `pvec2`,
+  `set_straight`, `yuv_from_rgb`, `rgb_from_yuv`.
+- Test `session6_shader_port_effects_do_the_expected_pixel_math`; `cargo test --workspace`
+  → **99 passed, 0 failed** (57 core + 42 render).
+- FITUR.md counter unchanged: JALAN 37, SEBAGIAN 13, BELUM DITES 11, BELUM 4, BLOCKED 1
+  (**37/66 = 56.1% JALAN**); row 44 stays SEBAGIAN (65/315).
+- Version 0.3.1 (versionCode 4).
+- Known limits: `solidmatte` `screenSpace` not modelled; `offset` wrap uses clamped
+  bilinear at the seam; `rgbsep`/`replacecolor` follow the shader's premultiplied algebra
+  literally.
+- Still open (unchanged): wgpu (46), video/audio import & audio track (51, 52, 49 audio),
+  250 effects, Android device run (49, 53–62), release keystore signing, reference APK
+  import (8), HSL blend-mode shaders, font families beyond Lato/Archivo.
 
 ## Session 5 (2026-12-28, continuation) — engine batch: TTF, nested scene, camera, masks, decorations, media fill, shapes
 

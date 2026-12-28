@@ -425,3 +425,33 @@ text layers now render with the TrueType font (Lato) instead of 5x7 bitmap recta
   artifacts: rusone-motion-apk 11,599,675 B; rust-tests-log 2,325 B
   ```
 - Still **debug-signed** (`RUSONE_*` secrets missing), not installed/run on a device.
+
+## 10. Session 6 (2026-12-28) — 7 shader-ported effects, v0.3.1
+
+Ported from the reference shaders (`reference/am-docs/decompiled_apk/assets/effects/`):
+`solidcolor.xml`, `solidmatte.xml`, `rgb-gamma.xml`, `rgbsep.xml`, `offset.xml`,
+`replacecolor.xml`, `spotcolor.xml` → effects implemented **65 of 315** (37 exact + 27
+approximate + `lift`).
+
+```bash
+cargo test --workspace --manifest-path engine/Cargo.toml
+```
+
+```
+rusone-core:   57 passed; 0 failed
+rusone-render: 42 passed; 0 failed   (was 41)
+```
+
+99 passed, 0 failed. New test `effects::tests::session6_shader_port_effects_do_the_expected_pixel_math`:
+- solidcolor default blend fills an opaque pixel with the colour
+- rgb-gamma g=2 turns 0.25 into 0.5
+- offset 500 wraps a 4-pixel strip by half its width and moves pixels
+- replacecolor replaces red with blue and leaves green unchanged
+- spotcolor saturation 0 turns a green pixel grey
+- solidmatte punchout shows matte behind transparent pixels and punches out layer pixels
+- rgbsep with strength 0 keeps the colours
+`every_implemented_effect_runs_with_defaults` now covers all 65 ids.
+
+Known limits: `solidmatte` `screenSpace` not modelled; `offset` seam sampled with clamped
+bilinear; `replacecolor`/`rgbsep` follow the shader algebra literally on premultiplied
+samples. CI/Release v0.3.1 evidence: added below after the tag run.

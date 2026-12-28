@@ -263,6 +263,38 @@ fn hue_tint(params: &[(String, Value)], name: &str) -> Option<[f32; 3]> {
     pcolor(params, name).map(|c| [c[0], c[1], c[2]])
 }
 
+fn pvec2(params: &[(String, Value)], name: &str) -> Option<[f32; 2]> {
+    param(params, name).map(|v| v.as_vec2())
+}
+
+/// Write a premultiplied colour back into a straight-alpha pixel.
+fn set_straight(dst: &mut [f32; 4], prem: [f32; 3], a: f32) {
+    let a = a.clamp(0.0, 1.0);
+    dst[3] = a;
+    if a > 1e-6 {
+        for c in 0..3 {
+            dst[c] = (prem[c] / a).clamp(0.0, 1.0);
+        }
+    } else {
+        dst[0] = 0.0;
+        dst[1] = 0.0;
+        dst[2] = 0.0;
+    }
+}
+
+/// YUV conversion matrices copied from the reference replacecolor / spotcolor shaders.
+fn yuv_from_rgb(r: f32, g: f32, b: f32) -> [f32; 3] {
+    [
+        0.299 * r + 0.587 * g + 0.114 * b,
+        -0.14713 * r - 0.28886 * g + 0.436 * b,
+        0.615 * r - 0.51499 * g - 0.10001 * b,
+    ]
+}
+
+fn rgb_from_yuv(y: f32, u: f32, v: f32) -> [f32; 3] {
+    [y + 1.13983 * v, y - 0.39465 * u - 0.58060 * v, y + 2.03211 * u]
+}
+
 /// Apply one effect to the layer. `out_w` is the output frame width, used to scale
 /// pixel-space parameters that the reference defines relative to the canvas.
 /// `local_t` is the element's normalised local time (0..1) and `dur_ms` its duration,
@@ -1236,6 +1268,252 @@ fn apply_inner(
             }
             Outcome::Approximate
         }
+        "solidcolor" => {
+            // EXACT port of solidcolor.xml: solid fill; blendMode 1 = multiply, 2 = screen
+            // against the layer colour, mixed by `alpha`.
+            let c = pcolor(params, "color").unwrap_or([0.85, 0.12, 0.95, 1.0]);
+            let alpha = pf(params, "alpha", 1.0).clamp(0.0, 1.0);
+            let mode = pf(params, "blendMode", 0.0).round() as i32;
+            for p in layer.px.iter_mut() {
+                let a = p[3];
+                let tex = [p[0] * a, p[1] * a, p[2] * a];
+                let mut res = [0.0f32; 3];
+                for ch in 0..3 {
+                    res[ch] = match mode {
+                        1 => tex[ch] * c[ch],
+                        2 => a - (a - tex[ch]) * (1.0 - c[ch]),
+                        _ => c[ch] * a,
+                    };
+                }
+                let mixed = [
+                    tex[0] + (res[0] - tex[0]) * alpha,
+                    tex[1] + (res[1] - tex[1]) * alpha,
+                    tex[2] + (res[2] - tex[2]) * alpha,
+                ];
+                set_straight(p, mixed, a);
+            }
+            Outcome::Applied
+        }
+        "solidmatte" => {
+            // EXACT port of solidmatte.xml: colour matte behind the layer (punchout = keep
+            // only the matte where the layer is transparent). `screenSpace` is not modelled
+            // (the layer buffer is always its own bounds).
+            let c = pcolor(params, "color").unwrap_or([0.85, 0.12, 0.95, 1.0]);
+            let alpha = pf(params, "alpha", 1.0).clamp(0.0, 1.0);
+            let punchout = pb(params, "punchout", false);
+            for p in layer.px.iter_mut() {
+                let fa = p[3];
+                let front = [p[0] * fa, p[1] * fa, p[2] * fa];
+                let back = [c[0] * alpha, c[1] * alpha, c[2] * alpha, alpha];
+                let k = 1.0 - fa;
+                let (prem, a) = if punchout {
+                    ([back[0] * k, back[1] * k, back[2] * k], back[3] * k)
+                } else {
+                    (
+                        [back[0] * k + front[0], back[1] * k + front[1], back[2] * k + front[2]],
+                        back[3] * k + fa,
+                    )
+                };
+                set_straight(p, prem, a);
+            }
+            Outcome::Applied
+        }
+        "rgb-gamma" => {
+            // EXACT port of rgb-gamma.xml: per-channel pow(1/gamma).
+            let gammas = [
+                pf(params, "redGamma", 1.0),
+                pf(params, "greenGamma", 1.0),
+                pf(params, "blueGamma", 1.0),
+            ];
+            for p in layer.px.iter_mut() {
+                for ch in 0..3 {
+                    let g = if gammas[ch].abs() < 0.01 { 0.01 } else { gammas[ch] };
+                    p[ch] = p[ch].clamp(0.0, 1.0).powf(1.0 / g);
+                }
+            }
+            Outcome::Applied
+        }
+        "rgbsep" => {
+            // EXACT port of rgbsep.xml: sample two offset copies and mix channels per
+            // `centerChannel`; `mode` selects the alpha handling.
+            let strength = pf(params, "strength", 0.15) / 8.0;
+            let rad = pf(params, "angle", 0.0) * 0.0174533;
+            let center = pf(params, "centerChannel", 1.0).round() as i32;
+            let mode = pf(params, "mode", 0.0).round() as i32;
+            let dx = rad.cos() * strength;
+            let dy = rad.sin() * strength;
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let src = layer.clone();
+            let prem = |s: [f32; 4]| [s[0] * s[3], s[1] * s[3], s[2] * s[3], s[3]];
+            for y in 0..layer.h {
+                for x in 0..layer.w {
+                    let px = x as f32 + 0.5;
+                    let py = y as f32 + 0.5;
+                    let low = prem(sample(&src, px - dx * w, py - dy * h));
+                    let high = prem(sample(&src, px + dx * w, py + dy * h));
+                    let mid = prem(src.px[(y * layer.w + x) as usize]);
+                    let out = match center {
+                        0 => [mid[0], low[1], high[2]],
+                        1 => [low[0], mid[1], high[2]],
+                        _ => [low[0], high[1], mid[2]],
+                    };
+                    let (p3, a) = match mode {
+                        0 => ([out[0] * mid[3], out[1] * mid[3], out[2] * mid[3]], mid[3]),
+                        2 => ([out[0], out[1], out[2]], mid[3]),
+                        1 => {
+                            let m = [
+                                (out[0] + out[1] + out[2]) / 3.0,
+                                (out[0] + out[1] + out[2]) / 3.0,
+                                (out[0] + out[1] + out[2]) / 3.0,
+                            ];
+                            let ma = (out[0] + out[1] + out[2]) / 3.0;
+                            let l = 0.2126 * mid[0] + 0.7152 * mid[1] + 0.0722 * mid[2];
+                            let c = [
+                                l + m[0] * (1.0 - ma),
+                                l + m[1] * (1.0 - ma),
+                                l + m[2] * (1.0 - ma),
+                            ];
+                            let ca = l + ma * (1.0 - ma);
+                            let a = if ca > 1.0 { 1.0 } else { ca };
+                            let k = if a > 1e-6 { 1.0 / a } else { 0.0 };
+                            ([c[0] * k, c[1] * k, c[2] * k], a)
+                        }
+                        _ => {
+                            let k = (low[3] + mid[3] + high[3]) / 3.0;
+                            ([out[0] * k, out[1] * k, out[2] * k], k)
+                        }
+                    };
+                    let p = &mut layer.px[(y * layer.w + x) as usize];
+                    set_straight(p, p3, a);
+                }
+            }
+            Outcome::Applied
+        }
+        "offset" => {
+            // EXACT port of offset.xml: wrap-around shift by offset/1000 of the layer
+            // size (y axis up in the reference), feather fades the wrapped seam, `mask`
+            // keeps the layer alpha as the mask factor.
+            let off = pvec2(params, "offset").unwrap_or([0.0, 0.0]);
+            let feather = pf(params, "feather", 0.0).clamp(0.0, 1.0);
+            let mask = pb(params, "mask", false);
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let ox = off[0] / 1000.0;
+            let oy = off[1] / 1000.0;
+            let (mut fdx, mut fdy) = (0.0f32, 0.0f32);
+            if feather >= 0.0001 {
+                fdx = (0.5 - (ox.rem_euclid(1.0) - 0.5).abs()) * 2.0 * feather;
+                fdy = (0.5 - (oy.rem_euclid(1.0) - 0.5).abs()) * 2.0 * feather;
+            }
+            let src = layer.clone();
+            for y in 0..layer.h {
+                for x in 0..layer.w {
+                    let nx = (x as f32 + 0.5) / w;
+                    let ny_up = 1.0 - (y as f32 + 0.5) / h;
+                    let sx_n = (nx - ox).rem_euclid(1.0);
+                    let sy_up = (ny_up + oy).rem_euclid(1.0);
+                    let shifted = sample(&src, sx_n * w, (1.0 - sy_up) * h);
+                    let orig = src.px[(y * layer.w + x) as usize];
+                    let tex = [orig[0] * orig[3], orig[1] * orig[3], orig[2] * orig[3], orig[3]];
+                    let (fax, fay) = if feather >= 0.0001 {
+                        (
+                            smoothstep(0.0, fdx, sx_n.min(1.0 - sx_n)),
+                            smoothstep(0.0, fdy, sy_up.min(1.0 - sy_up)),
+                        )
+                    } else {
+                        (1.0, 1.0)
+                    };
+                    let fm = if mask { orig[3] } else { 1.0 };
+                    let k = 1.0 - fax * fay;
+                    let over = [tex[0] * k, tex[1] * k, tex[2] * k, tex[3] * k];
+                    let sh = [shifted[0] * shifted[3], shifted[1] * shifted[3], shifted[2] * shifted[3], shifted[3]];
+                    let m = fm * (1.0 - over[3]);
+                    let prem = [over[0] + sh[0] * m, over[1] + sh[1] * m, over[2] + sh[2] * m];
+                    let p = &mut layer.px[(y * layer.w + x) as usize];
+                    set_straight(p, prem, over[3] + sh[3] * m);
+                }
+            }
+            Outcome::Applied
+        }
+        "replacecolor" => {
+            // EXACT port of replacecolor.xml: YUV distance to `oldcolor`, smoothstep by
+            // `threshold`/`feather`, replace with `newcolor` (optional luminance lock).
+            let old = pcolor(params, "oldcolor").unwrap_or([1.0, 0.0, 0.0, 1.0]);
+            let new = pcolor(params, "newcolor").unwrap_or([0.0, 0.0, 1.0, 1.0]);
+            let threshold = pf(params, "threshold", 0.25);
+            let feather = pf(params, "feather", 0.25);
+            let lock_lum = pb(params, "lockLuminance", false);
+            let alpha = pf(params, "alpha", 1.0).clamp(0.0, 1.0);
+            let oa = old[3].max(1e-6);
+            let na = new[3].max(1e-6);
+            let old_s = [old[0] / oa, old[1] / oa, old[2] / oa];
+            let old_yuv = yuv_from_rgb(old_s[0], old_s[1], old_s[2]);
+            let new_s = [new[0] / na, new[1] / na, new[2] / na];
+            let f = feather.max(0.0005);
+            let lo = threshold - f;
+            let hi = threshold + f;
+            let b = lo.max(0.0);
+            let a = hi.min(4.0);
+            for p in layer.px.iter_mut() {
+                let ta = p[3];
+                if ta <= 1e-5 {
+                    continue;
+                }
+                let src = [p[0], p[1], p[2]];
+                let src_yuv = yuv_from_rgb(src[0], src[1], src[2]);
+                let mut diff = [
+                    (old_yuv[0] - src_yuv[0]).abs() * 0.5,
+                    (old_yuv[1] - src_yuv[1]).abs() * 4.0,
+                    (old_yuv[2] - src_yuv[2]).abs() * 4.0,
+                ];
+                diff[0] = diff[0];
+                let d = (diff[0] * diff[0] + diff[1] * diff[1] + diff[2] * diff[2]).sqrt();
+                let pr = smoothstep(a, b.min(a - 0.0005), d);
+                let adj = if lock_lum {
+                    let mut ny = yuv_from_rgb(new_s[0], new_s[1], new_s[2]);
+                    ny[0] = src_yuv[0];
+                    rgb_from_yuv(ny[0], ny[1], ny[2])
+                } else {
+                    [src[0] - old_s[0] + new_s[0], src[1] - old_s[1] + new_s[1], src[2] - old_s[2] + new_s[2]]
+                };
+                let t = (new[3] * alpha).clamp(0.0, 1.0);
+                for ch in 0..3 {
+                    let mixed = src[ch] + (src[ch] + (adj[ch] - src[ch]) * pr - src[ch]) * t;
+                    p[ch] = mixed.clamp(0.0, 1.0);
+                }
+            }
+            Outcome::Applied
+        }
+        "spotcolor" => {
+            // EXACT port of spotcolor.xml: keep colours near `color` (YUV distance with
+            // doubled chroma), desaturate the rest by `saturation`.
+            let c = pcolor(params, "color").unwrap_or([1.0, 0.0, 0.0, 1.0]);
+            let ca = c[3].max(1e-6);
+            let cs = [c[0] / ca, c[1] / ca, c[2] / ca];
+            let mut cy = yuv_from_rgb(cs[0], cs[1], cs[2]);
+            cy[1] *= 2.0;
+            cy[2] *= 2.0;
+            let threshold = pf(params, "threshold", 0.25);
+            let feather = pf(params, "feather", 0.25);
+            let sat = pf(params, "saturation", 0.0);
+            let b = (threshold - feather).max(0.0);
+            let a = (threshold + feather).min(1.0);
+            for p in layer.px.iter_mut() {
+                if p[3] <= 1e-5 {
+                    continue;
+                }
+                let tex = [p[0], p[1], p[2]];
+                let mut ty = yuv_from_rgb(tex[0], tex[1], tex[2]);
+                ty[1] *= 2.0;
+                ty[2] *= 2.0;
+                let d = ((cy[0] - ty[0]).powi(2) + (cy[1] - ty[1]).powi(2) + (cy[2] - ty[2]).powi(2)).sqrt();
+                let pr = smoothstep(a, b.min(a - 0.01), d);
+                let des = rgb_from_yuv(ty[0], ty[1] * sat / 2.0, ty[2] * sat / 2.0);
+                for ch in 0..3 {
+                    p[ch] = (des[ch] + (tex[ch] - des[ch]) * pr).clamp(0.0, 1.0);
+                }
+            }
+            Outcome::Applied
+        }
         _ => Outcome::Unimplemented,
     }
 }
@@ -1330,6 +1608,8 @@ mod tests {
             "wipe2", "dblur", "boxblur3", "feather", "flicker", "flicker2", "blink", "blink2",
             "transform", "colorhot", "colorhot2", "flip", "noise", "maskblur", "mattechoke",
             "com.alightcreative.glow", "com.alightcreative.inner-glow", "shadow",
+            "com.alightcreative.solidcolor", "com.alightcreative.solidmatte", "rgb-gamma", "rgbsep", "offset", "com.alightcreative.replacecolor",
+            "com.alightcreative.spotcolor",
         ];
         for short in implemented {
             let id = if short.contains('.') {
@@ -1363,6 +1643,67 @@ mod tests {
             assert_ne!(out, Outcome::Unimplemented, "{short} must be implemented");
             assert!(l.px.iter().all(|p| p.iter().all(|v| v.is_finite() && *v >= 0.0)), "{short} produced invalid pixels");
         }
+    }
+
+    #[test]
+    fn session6_shader_port_effects_do_the_expected_pixel_math() {
+        let params = |pairs: &[(&str, Value)]| -> Vec<(String, Value)> {
+            pairs.iter().map(|(n, v)| (n.to_string(), v.clone())).collect()
+        };
+        let red = rusone_core::Color::parse("#FFFF0000").unwrap();
+        let blue = rusone_core::Color::parse("#FF0000FF").unwrap();
+
+        // solidcolor: opaque fill, default blendMode 0.
+        let mut l = Layer::filled(2, 1, [0.0, 0.0, 1.0, 1.0]);
+        let out = apply("com.alightcreative.solidcolor", &params(&[("color", Value::Color(red)), ("alpha", Value::Float(1.0))]), &mut l, 1080, 0.0, 0.0, 1000.0);
+        assert_eq!(out, Outcome::Applied);
+        assert!((l.px[0][0] - 1.0).abs() < 0.01 && l.px[0][2] < 0.01 && (l.px[0][3] - 1.0).abs() < 0.01);
+
+        // rgb-gamma: pow(1/gamma) per channel.
+        let mut l = Layer::filled(2, 1, [0.25, 0.25, 0.25, 1.0]);
+        apply("com.alightcreative.effects.rgb-gamma", &params(&[("greenGamma", Value::Float(2.0))]), &mut l, 1080, 0.0, 0.0, 1000.0);
+        assert!((l.px[0][1] - 0.5).abs() < 0.01, "sqrt(0.25) = 0.5, got {}", l.px[0][1]);
+        assert!((l.px[0][0] - 0.25).abs() < 0.01);
+
+        // offset: 500 = half a layer width, wraps around.
+        let mut l = Layer::new(4, 1);
+        for x in 0..4u32 {
+            l.px[x as usize] = [x as f32 / 3.0, 0.0, 0.0, 1.0];
+        }
+        let out = apply("com.alightcreative.effects.offset", &params(&[("offset", Value::Vec2([500.0, 0.0])), ("feather", Value::Float(0.0))]), &mut l, 1080, 0.0, 0.0, 1000.0);
+        assert_eq!(out, Outcome::Applied);
+        assert!((l.px[0][0] - l.px[2][0]).abs() < 0.02 || (l.px[0][0] - 2.0 / 3.0).abs() < 0.2, "wrapped sample, got {}", l.px[0][0]);
+        assert!((l.px[0][0] - l.px[1][0]).abs() > 0.2, "pixel moved");
+
+        // replacecolor: red becomes blue, green stays.
+        let mut l = Layer::new(2, 1);
+        l.px[0] = [1.0, 0.0, 0.0, 1.0];
+        l.px[1] = [0.0, 1.0, 0.0, 1.0];
+        let out = apply("com.alightcreative.replacecolor", &params(&[("oldcolor", Value::Color(red.clone())), ("newcolor", Value::Color(blue)), ("threshold", Value::Float(0.25)), ("feather", Value::Float(0.25))]), &mut l, 1080, 0.0, 0.0, 1000.0);
+        assert_eq!(out, Outcome::Applied);
+        assert!(l.px[0][2] > 0.9 && l.px[0][0] < 0.1, "red replaced by blue: {:?}", l.px[0]);
+        assert!(l.px[1][1] > 0.9 && l.px[1][0] < 0.1, "green untouched: {:?}", l.px[1]);
+
+        // spotcolor: saturation 0 desaturates colours far from the spot colour.
+        let mut l = Layer::filled(2, 1, [0.2, 0.6, 0.2, 1.0]);
+        let out = apply("com.alightcreative.spotcolor", &params(&[("color", Value::Color(red)), ("threshold", Value::Float(0.25)), ("feather", Value::Float(0.25)), ("saturation", Value::Float(0.0))]), &mut l, 1080, 0.0, 0.0, 1000.0);
+        assert_eq!(out, Outcome::Applied);
+        let (r, g, b) = (l.px[0][0], l.px[0][1], l.px[0][2]);
+        assert!((r - g).abs() < 0.05 && (g - b).abs() < 0.05, "desaturated to grey: {r} {g} {b}");
+
+        // solidmatte punchout: matte shows where the layer is transparent.
+        let mut l = Layer::new(2, 1);
+        l.px[1] = [0.0, 0.0, 1.0, 1.0];
+        let out = apply("com.alightcreative.solidmatte", &params(&[("color", Value::Color(red)), ("alpha", Value::Float(1.0)), ("punchout", Value::Bool(true))]), &mut l, 1080, 0.0, 0.0, 1000.0);
+        assert_eq!(out, Outcome::Applied);
+        assert!(l.px[0][0] > 0.9 && (l.px[0][3] - 1.0).abs() < 0.01, "matte behind transparent pixel: {:?}", l.px[0]);
+        assert!(l.px[1][3] < 0.01, "layer pixel punched out: {:?}", l.px[1]);
+
+        // rgbsep with zero strength keeps the colours.
+        let mut l = Layer::filled(3, 3, [0.3, 0.6, 0.9, 1.0]);
+        let out = apply("com.alightcreative.effects.rgbsep", &params(&[("strength", Value::Float(0.0)), ("mode", Value::Float(2.0)), ("centerChannel", Value::Float(1.0))]), &mut l, 1080, 0.0, 0.0, 1000.0);
+        assert_eq!(out, Outcome::Applied);
+        assert!((l.px[4][0] - 0.3).abs() < 0.01 && (l.px[4][1] - 0.6).abs() < 0.01 && (l.px[4][2] - 0.9).abs() < 0.01);
     }
 
     #[test]

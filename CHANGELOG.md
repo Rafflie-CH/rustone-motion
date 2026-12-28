@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.1 (APK v0.3.1) — 2026-12-28 (session 6)
+
+### Added
+
+- Effects ported from the reference GLSL shaders: `solidcolor`, `solidmatte`,
+  `rgb-gamma`, `rgbsep`, `offset`, `replacecolor`, `spotcolor` → **65 of 315**
+  effects (37 exact + 27 approximate + `lift`).
+- Test `session6_shader_port_effects_do_the_expected_pixel_math`; **99 Rust tests**
+  (57 core + 42 render).
+- Version 0.3.1 (versionCode 4).
+
+### Known limits in this batch
+
+- `solidmatte` `screenSpace` option is not modelled (layer buffer = layer bounds).
+- `offset` wrap-around uses clamped bilinear sampling at the seam.
+- `replacecolor` locking uses the shader's YUV inverse; blending is done on straight RGB.
+
 ## 0.3.0 (APK v0.3.0) — 2026-12-28 (session 5)
 
 ### Added
