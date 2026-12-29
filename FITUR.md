@@ -146,18 +146,18 @@ never installed or run on a device, so all rows 53–62 and 49 stay **BELUM DITE
 | # | Feature | Status | Evidence | Notes |
 |---|---------|--------|----------|-------|
 | 65 | CI workflow (Rust tests, cargo-ndk, Gradle, apksigner, sha256, artifact, release) | JALAN | `.github/workflows/android.yml` | Run 52308507366 (push 54eac85) success: job `Rust engine tests` ok, job `Build and sign APK` ok; run 52309414449 (tag v0.1.0) success and published Release v0.1.0; run 52332179005 (push a84e01a, session 4 engine+Kotlin changes) success: jobs 161853807436 and 161854093589 both ok | First run 52308006019 failed at cargo-ndk (`could not find Cargo.toml` at repo root) → fixed with `working-directory: engine`; see TEST_REPORT.md §7–§8 |
-| 66 | APK build + signing + Release | SEBAGIAN | CI build-apk job; Release `v0.4.0` (session 8, release-signed), `v0.3.1` (session 6), `v0.3.0`, `v0.2.0`, `v0.1.0` | v0.3.1 (commit 55fa12a, runs 52357129957/52357134536 success): https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.3.1 — `app-debug.apk` 15,773,924 B, SHA-256 `c5f47580b713f494876015f69af943fb241fe663cbdd3477d093374315fa6658` (matches `apk.sha256`), `apksigner` Verifies, v2 true, cert CN=Android Debug; 3 ABIs (arm64-v8a, armeabi-v7a, x86_64), all `.so` data offsets 16 KB aligned. v0.3.0 / v0.2.0 / v0.1.0 evidence in TEST_REPORT.md §8–§10 | Session 8: release keystore secrets (`RUSONE_KEYSTORE_BASE64`, `RUSONE_KEYSTORE_PASSWORD`, `RUSONE_KEY_ALIAS`, `RUSONE_KEY_PASSWORD`) are set on the repo. Local `gradle :app:assembleRelease` (JDK 17, SDK 36, NDK r28c) exit 0 → 13,599,155 B, SHA-256 `c7b931cc…` (local build). CI run 52582188584 (main, 04c2f89) success; tag run 52583225941 success → Release https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.4.0 : `app-release.apk` 13,582,323 B, SHA-256 `5852be6a4a2b946c210234d9bcda55bd1e66fb4d4837f686dbbc93707dcfc45f` (= `apk.sha256`), `apksigner` Verifies, v2 true, cert CN=RustOne, OU=Dev, O=RustOne, L=ID, ST=ID, C=ID (cert SHA-256 `018d1f88…`), 3 ABIs (arm64-v8a, armeabi-v7a, x86_64) all `.so` 16 KB aligned (`zipalign -c -P 16` OK). APK not installed/launched on any device yet |
+| 66 | APK build + signing + Release | JALAN | CI build-apk job; Release `v0.4.0` (session 8, release-signed), `v0.3.1` (session 6), `v0.3.0`, `v0.2.0`, `v0.1.0` | v0.3.1 (commit 55fa12a, runs 52357129957/52357134536 success): https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.3.1 — `app-debug.apk` 15,773,924 B, SHA-256 `c5f47580b713f494876015f69af943fb241fe663cbdd3477d093374315fa6658` (matches `apk.sha256`), `apksigner` Verifies, v2 true, cert CN=Android Debug; 3 ABIs (arm64-v8a, armeabi-v7a, x86_64), all `.so` data offsets 16 KB aligned. v0.3.0 / v0.2.0 / v0.1.0 evidence in TEST_REPORT.md §8–§10 | Session 8: release keystore secrets (`RUSONE_KEYSTORE_BASE64`, `RUSONE_KEYSTORE_PASSWORD`, `RUSONE_KEY_ALIAS`, `RUSONE_KEY_PASSWORD`) are set on the repo. Local `gradle :app:assembleRelease` (JDK 17, SDK 36, NDK r28c) exit 0 → 13,599,155 B, SHA-256 `c7b931cc…` (local build). CI run 52582188584 (main, 04c2f89) success; tag run 52583225941 success → Release https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.4.0 : `app-release.apk` 13,582,323 B, SHA-256 `5852be6a4a2b946c210234d9bcda55bd1e66fb4d4837f686dbbc93707dcfc45f` (= `apk.sha256`), `apksigner` Verifies, v2 true, cert CN=RustOne, OU=Dev, O=RustOne, L=ID, ST=ID, C=ID (cert SHA-256 `018d1f88…`), 3 ABIs (arm64-v8a, armeabi-v7a, x86_64) all `.so` 16 KB aligned (`zipalign -c -P 16` OK). APK not installed/launched on any device yet |
 
 ## Counter
 
 Total tracked rows: 66.
 - **JALAN: 38** — rows 1, 2, 3, 4, 5, 6, 7, 9, 15, 16, 17, 18, 19, 20, 21, 22, 24, 26, 27, 28, 29, 30, 31, 35, 36, 37, 38, 39, 40, 41, 42, 43, 45, 47, 48, 50, 65, 66
-- **SEBAGIAN: 12** — rows 10, 11, 12, 13, 14, 23, 25, 32, 33, 34, 44, 63
+- **SEBAGIAN: 13** — rows 10, 11, 12, 13, 14, 23, 25, 32, 33, 34, 44, 63, 64
 - **BELUM DITES: 11** — rows 49, 53–62 (MP4 export and Android UI/app rows: compiled into APK, never run on a device)
 - **BELUM: 3** — rows 46, 51, 52
 - **BLOCKED: 1** — row 8
 
-38 + 12 + 11 + 3 + 1 = 66. Progress: **38/66 = 57.6% JALAN** (engine-level features count
+38 + 13 + 11 + 3 + 1 = 66. Progress: **38/66 = 57.6% JALAN** (engine-level features count
 as JALAN only where a passing test or CLI run exists; Android UI rows are BELUM DITES
 until the app is actually run on a device). Session 2: GIF export row 50 moved BELUM →
 JALAN (engine). Session 3: row 65 moved BELUM DITES → JALAN (CI run 52308507366 success);
@@ -186,4 +186,4 @@ parity BELUM → SEBAGIAN (editor/dashboard rewritten from primary resources, co
 and release-signed, not visually verified); row 66 APK build + signing + Release
 SEBAGIAN → JALAN (release-signed v0.4.0 APK verified with apksigner cert CN=RustOne,
 16 KB aligned, GitHub Release published; on-device run is tracked in rows 49/53–62).
-Counter: JALAN 38, SEBAGIAN 12, BELUM DITES 11, BELUM 3, BLOCKED 1 → **38/66 = 57.6% JALAN**.
+Counter: JALAN 38, SEBAGIAN 13, BELUM DITES 11, BELUM 3, BLOCKED 1 → **38/66 = 57.6% JALAN**.

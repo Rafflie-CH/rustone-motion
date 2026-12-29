@@ -37,7 +37,7 @@
 - Release v0.4.0: `app-release.apk` 13,582,323 B, SHA-256
   `5852be6a4a2b946c210234d9bcda55bd1e66fb4d4837f686dbbc93707dcfc45f` (matches
   `apk.sha256`), apksigner Verifies, v2 true, CN=RustOne, 3 ABIs, 16 KB aligned.
-- FITUR counter: JALAN 38, SEBAGIAN 12, BELUM DITES 11, BELUM 3, BLOCKED 1 →
+- FITUR counter: JALAN 38, SEBAGIAN 13, BELUM DITES 11, BELUM 3, BLOCKED 1 →
   **38/66 = 57.6% JALAN**.
 
 ### Not done

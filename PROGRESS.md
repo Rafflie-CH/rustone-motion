@@ -56,7 +56,7 @@ Last updated: 2026-12-29 (session 8). Read this file first in every session.
   `apk.sha256`), `apksigner` Verifies, v2 true, cert CN=RustOne (cert SHA-256
   `018d1f8824b6dcacfd6674d89f93bfdf5e7bf7288eee0613241b24da9eda948c`), 3 ABIs, all
   `.so` 16 KB aligned (`zipalign -c -P 16` OK).
-- **FITUR counter:** JALAN 38, SEBAGIAN 12, BELUM DITES 11, BELUM 3, BLOCKED 1 →
+- **FITUR counter:** JALAN 38, SEBAGIAN 13, BELUM DITES 11, BELUM 3, BLOCKED 1 →
   **38/66 = 57.6% JALAN** (row 44 84/315, row 64 BELUM→SEBAGIAN, row 66 SEBAGIAN→JALAN).
 - **Still open:** rows 49, 53–62 (never run on a device/emulator — no /dev/kvm);
   wgpu/GPU shader pipeline (46); 231 effects; video/audio import (51, 52); release
