@@ -1,6 +1,7 @@
 package com.rusone.motion
 
 import android.app.Application
+import android.graphics.Bitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rusone.motion.engine.KeyframeInfo
@@ -155,6 +156,76 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 _state.value = _state.value.copy(busy = false, error = "mp4 export failed: ${e.message}")
             }
         }
+    }
+
+    /** Write the current scene XML (the same format the editor saves) to [dir]. */
+    fun exportXml(dir: File): File? {
+        val s = _state.value
+        val summary = s.summary ?: return null
+        return try {
+            if (!dir.exists()) dir.mkdirs()
+            val name = (summary.title.ifBlank { "export" } + ".xml").replace(Regex("[^A-Za-z0-9_.-]"), "_")
+            val out = File(dir, name)
+            out.writeText(s.xml, Charsets.UTF_8)
+            _state.value = s.copy(message = "Exported ${out.name} (${out.length()} bytes)", error = null)
+            out
+        } catch (e: Exception) {
+            _state.value = s.copy(error = "xml export failed: ${e.message}")
+            null
+        }
+    }
+
+    /** Render every frame at [fps] to a numbered PNG or JPEG file (background thread). */
+    fun exportSequence(dir: File, fps: Float, jpeg: Boolean, quality: Int = 90) {
+        val s = _state.value
+        val summary = s.summary ?: return
+        if (s.busy) return
+        val xml = s.xml
+        viewModelScope.launch {
+            _state.value = _state.value.copy(busy = true, message = "Exporting Image Sequence…", error = null)
+            try {
+                val written = withContext(Dispatchers.IO) {
+                    val w = summary.exportWidth
+                    val h = summary.exportHeight
+                    val safeFps = if (fps > 0f) fps else 30f
+                    val count = kotlin.math.ceil(summary.totalTime / 1000.0 * safeFps).toInt().coerceAtLeast(1)
+                    if (!dir.exists()) dir.mkdirs()
+                    val base = summary.title.ifBlank { "export" }.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+                    val ext = if (jpeg) "jpg" else "png"
+                    for (i in 0 until count) {
+                        val t = i * 1000f / safeFps
+                        val bytes = if (jpeg) {
+                            rgbaToJpeg(RustEngine.renderFrame(xml, t, w, h), w, h, quality)
+                        } else {
+                            RustEngine.renderPng(xml, t, w, h)
+                        }
+                        File(dir, "${base}_${String.format("%04d", i)}.$ext").writeBytes(bytes)
+                    }
+                    count
+                }
+                _state.value = _state.value.copy(busy = false, message = "Exported $written ${if (jpeg) "JPEG" else "PNG"} frames", error = null)
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(busy = false, error = "image sequence export failed: ${e.message}")
+            }
+        }
+    }
+
+    /** Android Bitmap JPEG encoder (MediaCodec is not used for still images). */
+    private fun rgbaToJpeg(rgba: ByteArray, w: Int, h: Int, quality: Int): ByteArray {
+        val pixels = IntArray(w * h)
+        for (i in pixels.indices) {
+            val r = rgba[i * 4].toInt() and 0xFF
+            val g = rgba[i * 4 + 1].toInt() and 0xFF
+            val b = rgba[i * 4 + 2].toInt() and 0xFF
+            val a = rgba[i * 4 + 3].toInt() and 0xFF
+            // JPEG has no alpha: composite on opaque black like the reference background.
+            pixels[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
+        val bmp = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+        val out = java.io.ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(1, 100), out)
+        bmp.recycle()
+        return out.toByteArray()
     }
 
     fun clearMessage() {
@@ -366,6 +437,38 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun setSpeed(speed: Float) {
         val id = _state.value.selectedId ?: return
         mutate(JSONObject().put("op", "setSpeed").put("id", id).put("speed", speed.toDouble()))
+    }
+
+    /** Step one frame forward (+1) or backward (-1) at the project frame rate. */
+    fun stepFrame(direction: Int) {
+        val s = _state.value
+        val summary = s.summary ?: return
+        val fps = (summary.fps.toFloatOrNull() ?: 30f).coerceAtLeast(1f)
+        setTime(s.timeMs + direction * 1000f / fps)
+    }
+
+    fun setHidden(hidden: Boolean) {
+        val id = _state.value.selectedId ?: return
+        mutate(JSONObject().put("op", "setHidden").put("id", id).put("hidden", hidden))
+    }
+
+    fun toggleLayerHidden(layerId: Long, hidden: Boolean) {
+        mutate(JSONObject().put("op", "setHidden").put("id", layerId).put("hidden", hidden))
+    }
+
+    fun renameProject(title: String) {
+        if (title.isBlank()) return
+        mutate(JSONObject().put("op", "setProjectTitle").put("title", title.trim()))
+    }
+
+    fun setTextContent(content: String) {
+        val id = _state.value.selectedId ?: return
+        mutate(JSONObject().put("op", "setTextContent").put("id", id).put("content", content))
+    }
+
+    fun setFillColor(hex: String) {
+        val id = _state.value.selectedId ?: return
+        mutate(JSONObject().put("op", "setFillColor").put("id", id).put("value", hex))
     }
 
     /** Timeline drag: move a keyframe of [layerId] from normalised time [from] to [to]. */

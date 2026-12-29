@@ -1514,6 +1514,399 @@ fn apply_inner(
             }
             Outcome::Applied
         }
+        "posterize" => {
+            // EXACT port of posterize.xml: quantise premultiplied rgb into stepCount buckets.
+            let steps = pf(params, "stepCount", 10.0).max(1.0);
+            let off = pf(params, "offset", 0.0) + 0.05;
+            for p in layer.px.iter_mut() {
+                let a = p[3];
+                let mut prem = [p[0] * a, p[1] * a, p[2] * a];
+                for c in 0..3 {
+                    prem[c] = ((prem[c] * steps + off).floor() - off) / steps;
+                }
+                set_straight(p, prem, a);
+            }
+            Outcome::Applied
+        }
+        "rgb-mixer" => {
+            // EXACT port of rgb-mixer.xml: channel-mix matrix, pow(1/gamma), offset.
+            let rmix = pcolor(params, "rmix").unwrap_or([1.0, 0.0, 0.0, 1.0]);
+            let gmix = pcolor(params, "gmix").unwrap_or([0.0, 1.0, 0.0, 1.0]);
+            let bmix = pcolor(params, "bmix").unwrap_or([0.0, 0.0, 1.0, 1.0]);
+            let gamma = pf(params, "gamma", 1.0).max(1e-4);
+            let off = pf(params, "offset", 0.0);
+            for p in layer.px.iter_mut() {
+                let a = p[3];
+                let mut res = [0.0f32; 3];
+                for c in 0..3 {
+                    let v = p[0] * rmix[c] + p[1] * gmix[c] + p[2] * bmix[c];
+                    res[c] = v.max(0.0).powf(1.0 / gamma) + off;
+                }
+                set_straight(p, [res[0] * a, res[1] * a, res[2] * a], a);
+            }
+            Outcome::Applied
+        }
+        "com.alightcreative.gradientmap" | "gradientmap" => {
+            // EXACT port of gradientmap.xml: mix(color1, color2, luma of premultiplied rgb).
+            let c1 = pcolor(params, "color1").unwrap_or([0.93, 0.33, 0.2, 1.0]);
+            let c2 = pcolor(params, "color2").unwrap_or([1.0, 0.93, 0.53, 1.0]);
+            for p in layer.px.iter_mut() {
+                let a = p[3];
+                let lum = 0.2126 * p[0] * a + 0.7152 * p[1] * a + 0.0722 * p[2] * a;
+                let mix = [
+                    c1[0] + (c2[0] - c1[0]) * lum,
+                    c1[1] + (c2[1] - c1[1]) * lum,
+                    c1[2] + (c2[2] - c1[2]) * lum,
+                ];
+                let ma = c1[3] + (c2[3] - c1[3]) * lum;
+                set_straight(p, [mix[0] * a, mix[1] * a, mix[2] * a], ma * a);
+            }
+            Outcome::Applied
+        }
+        "cartoon" => {
+            // EXACT port of cartoon.xml: edge from the difference to the +0.5px diagonal
+            // sample, premultiplied pow(2.2) space, 6-step posterise, outline colour mix.
+            let strength = pf(params, "strength", 20.0);
+            let oc = pcolor(params, "outline_color").unwrap_or([1.0, 0.0, 0.0, 1.0]);
+            let src = layer.clone();
+            for y in 0..layer.h {
+                for x in 0..layer.w {
+                    let idx = (y * layer.w + x) as usize;
+                    let p0 = src.px[idx];
+                    let a = p0[3];
+                    let prem = [p0[0] * a, p0[1] * a, p0[2] * a, a];
+                    let nb = sample(&src, x as f32 + 1.0, y as f32 + 1.0);
+                    let na = nb[3];
+                    let prem2 = [nb[0] * na, nb[1] * na, nb[2] * na, na];
+                    let mut pw = [0.0f32; 4];
+                    let mut sw = [0.0f32; 4];
+                    for c in 0..4 {
+                        pw[c] = prem[c].max(0.0).powf(2.2);
+                        sw[c] = prem2[c].max(0.0).powf(2.2);
+                    }
+                    let d = ((pw[0] - sw[0]).powi(2)
+                        + (pw[1] - sw[1]).powi(2)
+                        + (pw[2] - sw[2]).powi(2)
+                        + (pw[3] - sw[3]).powi(2))
+                        .sqrt();
+                    let l = (d * strength - 0.5).clamp(0.0, 1.0);
+                    let mut out = [0.0f32; 4];
+                    for c in 0..4 {
+                        let q = (pw[c].max(0.0).powf(1.0 / 2.2) * 6.999).floor() / 6.0;
+                        out[c] = q + (oc[c] - q) * l;
+                    }
+                    layer.px[idx] = [0.0, 0.0, 0.0, a];
+                    set_straight(&mut layer.px[idx], [out[0], out[1], out[2]], a);
+                }
+            }
+            Outcome::Applied
+        }
+        "lumastamper" => {
+            // EXACT port of lumastamper.xml: colourise by weighted luminance with clip/pow.
+            let c = pcolor(params, "color").unwrap_or([1.0, 0.33, 0.4, 1.0]);
+            let clip_low = pf(params, "clipLow", 0.0);
+            let clip_high = pf(params, "clipHigh", 0.0);
+            let gamma = pf(params, "gamma", 1.0).max(1e-4);
+            let invert = pb(params, "invert", false);
+            let denom = (1.0 - clip_high).max(clip_low + 0.0001) - clip_low;
+            for p in layer.px.iter_mut() {
+                let a = p[3];
+                let lum = (0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]) * a / a.max(1e-6);
+                let mut q = ((lum - clip_low) / denom).clamp(0.0, 1.0);
+                q = q.max(0.0).powf(1.0 / gamma);
+                if invert {
+                    q = 1.0 - q;
+                }
+                q *= a;
+                set_straight(p, [c[0] * q, c[1] * q, c[2] * q], q);
+            }
+            Outcome::Applied
+        }
+        "lumakey2" | "lumakey3" => {
+            // EXACT port of lumakey2.xml / lumakey3.xml (two threshold formulas).
+            let low = pf(params, "lowThreshold", 0.0);
+            let high = pf(params, "highThreshold", 1.0);
+            let feather = pf(params, "feather", 0.05);
+            let invert = pb(params, "invert", false);
+            let weighted = pb(params, "weighted", true);
+            let wts = if weighted { [0.2126f32, 0.7152, 0.0722] } else { [0.3333, 0.3334, 0.3333] };
+            let (low_a, low_b, high_a, high_b) = if short == "lumakey2" {
+                let la = (low - feather / 2.0).clamp(0.0, 1.0);
+                let lb = (la + feather).clamp(0.0, 1.0);
+                let ha = (high - feather / 2.0).clamp(0.0, 1.0);
+                let hb = (ha + feather).clamp(0.0, 1.0);
+                (la, lb, ha, hb)
+            } else {
+                let lb = low * (1.0 + feather) - 0.001;
+                let la = lb - feather.max(0.00001);
+                let ha = (high * (1.0 + feather) - feather) + 0.001;
+                let hb = ha + feather.max(0.00001);
+                (la, lb, ha, hb)
+            };
+            for p in layer.px.iter_mut() {
+                let a = p[3];
+                let prem = [p[0] * a, p[1] * a, p[2] * a];
+                let luma = if short == "lumakey2" {
+                    ((prem[0] * wts[0]).powi(2) + (prem[1] * wts[1]).powi(2) + (prem[2] * wts[2]).powi(2)).sqrt()
+                } else {
+                    prem[0] * wts[0] + prem[1] * wts[1] + prem[2] * wts[2]
+                };
+                let low_blend = smoothstep(low_a, low_b, luma);
+                let high_blend = 1.0 - smoothstep(high_a, high_b, luma);
+                let mut alpha = low_blend.min(high_blend);
+                if invert {
+                    alpha = 1.0 - alpha;
+                }
+                set_straight(p, [prem[0] * alpha, prem[1] * alpha, prem[2] * alpha], a * alpha);
+            }
+            Outcome::Applied
+        }
+        "stretch" | "stretch2" => {
+            // EXACT port of stretch.xml: rotate/scale the layer around its centre; with
+            // contentOnly the stretched copy is composited over the original layer.
+            let scale_v = pf(params, "scale", 1.0).max(1e-4);
+            let rad = pf(params, "angle", 0.0).to_radians();
+            let content_only = pb(params, "contentOnly", false);
+            let (c, sn) = (rad.cos(), rad.sin());
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let src = layer.clone();
+            let mut out = vec![[0.0f32; 4]; layer.px.len()];
+            for y in 0..layer.h {
+                for x in 0..layer.w {
+                    let idx = (y * layer.w + x) as usize;
+                    let nx = (x as f32 + 0.5) / w - 0.5;
+                    let ny = (y as f32 + 0.5) / h - 0.5;
+                    // Row-vector products exactly as written in the shader.
+                    let a1 = nx * c + ny * sn;
+                    let b1 = -nx * sn + ny * c;
+                    let a2 = a1 / scale_v;
+                    let sx = a2 * c - b1 * sn + 0.5;
+                    let sy = a2 * sn + b1 * c + 0.5;
+                    let s = sample(&src, sx * w, sy * h);
+                    if content_only {
+                        let base = src.px[idx];
+                        let ba = base[3];
+                        let np = [s[0] * s[3] * ba, s[1] * s[3] * ba, s[2] * s[3] * ba];
+                        let na = s[3] * ba;
+                        let k = 1.0 - na;
+                        let res = [np[0] + base[0] * ba * k, np[1] + base[1] * ba * k, np[2] + base[2] * ba * k];
+                        set_straight(&mut out[idx], res, na + ba * k);
+                    } else {
+                        out[idx] = s;
+                    }
+                }
+            }
+            layer.px = out;
+            Outcome::Applied
+        }
+        "lensblur" | "lensblur2" | "zoomblur2" => {
+            // EXACT port of lensblur.xml / lensblur2.xml / zoomblur2.xml: directional
+            // blur along the vector from the centre, sample count from strength.
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let (tx, ty) = (1.0 / w, 1.0 / h);
+            let center = if short == "lensblur" {
+                [pf(params, "cx", 0.5), pf(params, "cy", 0.5)]
+            } else {
+                let cp = pvec2(params, "centerPoint").unwrap_or([0.0, 0.0]);
+                [0.5 + cp[0] / 500.0, 0.5 - cp[1] / 500.0]
+            };
+            let strength = pf(params, "strength", 0.15);
+            let radius = pf(params, "radius", 0.15);
+            let adaptive = pb(params, "adaptive", true);
+            let src = layer.clone();
+            let mut out = vec![[0.0f32; 4]; layer.px.len()];
+            let base_speed = ((strength / 2.0 / tx).powi(2) + (strength / 2.0 / ty).powi(2)).sqrt();
+            let texel5 = (tx * tx + ty * ty).sqrt() * 5.0;
+            for y in 0..layer.h {
+                for x in 0..layer.w {
+                    let idx = (y * layer.w + x) as usize;
+                    let nx = (x as f32 + 0.5) / w;
+                    let ny = (y as f32 + 0.5) / h;
+                    let d = [nx - center[0], ny - center[1]];
+                    let dist = (d[0] * d[0] + d[1] * d[1]).sqrt();
+                    let mut speed = base_speed;
+                    if short == "zoomblur2" {
+                        if adaptive {
+                            speed *= dist;
+                        } else {
+                            speed *= smoothstep(0.0, texel5, dist);
+                        }
+                    } else {
+                        speed *= smoothstep(radius, 1.0, dist);
+                    }
+                    let n = (speed.clamp(1.01, 100.01)) as i32;
+                    let base = src.px[idx];
+                    let mut acc = [base[0] * base[3], base[1] * base[3], base[2] * base[3], base[3]];
+                    let unit = if dist > 1e-6 { [d[0] / dist, d[1] / dist] } else { [0.0, 0.0] };
+                    let vx = unit[0] * tx * speed;
+                    let vy = unit[1] * ty * speed;
+                    for i in 1..n {
+                        let f = i as f32 / (n - 1) as f32 - 0.5;
+                        let s = sample(&src, (nx - vx * f) * w, (ny - vy * f) * h);
+                        acc[0] += s[0] * s[3];
+                        acc[1] += s[1] * s[3];
+                        acc[2] += s[2] * s[3];
+                        acc[3] += s[3];
+                    }
+                    let inv = 1.0 / n as f32;
+                    set_straight(&mut out[idx], [acc[0] * inv, acc[1] * inv, acc[2] * inv], acc[3] * inv);
+                }
+            }
+            layer.px = out;
+            Outcome::Applied
+        }
+        "circularripple" | "circularripple2" => {
+            // EXACT port of circularripple.xml: radial sine displacement with a feathered
+            // radius, aspect-corrected around the centre point.
+            let cp = pvec2(params, "centerPoint").unwrap_or([0.0, 0.0]);
+            let frequency = pf(params, "frequency", 20.0);
+            let strength = pf(params, "strength", 0.025);
+            let phase = pf(params, "phase", 0.0);
+            let radius = pf(params, "radius", 0.3);
+            let feather = pf(params, "feather", 0.1);
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let aspect = h / w;
+            let center = [-cp[0] / 1000.0, cp[1] / 1000.0];
+            let feather_size = radius * 0.5 * feather;
+            let inner = (radius - feather_size).max(0.0);
+            let outer = (radius + feather_size).max(inner + 0.00001);
+            let src = layer.clone();
+            let tau = std::f32::consts::TAU;
+            resample(layer, &src, |px, py| {
+                let mut sx = px / w - (0.5 - center[0]);
+                let mut sy = (py / h - (0.5 - center[1])) * aspect;
+                let dist = (sx * sx + sy * sy).sqrt();
+                let damping = smoothstep(outer, inner, dist);
+                let k = ((dist * frequency * tau) + phase * tau).sin() * strength / 2.0 * damping;
+                if dist > 1e-6 {
+                    sx += k * sx / dist;
+                    sy += k * sy / dist;
+                }
+                sy /= aspect;
+                sx += 0.5 - center[0];
+                sy += 0.5 - center[1];
+                (sx * w, sy * h)
+            });
+            Outcome::Applied
+        }
+        "pinchbulge" | "pinchbulge2" => {
+            // EXACT port of pinchbulge.xml: bulge (strength > 0) or pinch inside radius.
+            let cp = pvec2(params, "centerPoint").unwrap_or([0.0, 0.0]);
+            let strength = pf(params, "strength", -0.9);
+            let radius = pf(params, "radius", 0.3).max(1e-6);
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let aspect = w / h;
+            let center = [0.5 + cp[0] / 1000.0, 0.5 - cp[1] / 1000.0];
+            let src = layer.clone();
+            resample(layer, &src, |px, py| {
+                let mut ux = (px / w - center[0]) * aspect;
+                let mut uy = py / h - center[1];
+                let dist = (ux * ux + uy * uy).sqrt();
+                if dist < radius {
+                    let p = dist / radius;
+                    if strength > 0.0 {
+                        let m = smoothstep(0.0, radius / dist.max(1e-6), p);
+                        let k = 1.0 + (m - 1.0) * (strength * 0.75);
+                        ux *= k;
+                        uy *= k;
+                    } else {
+                        let target = p.max(0.0).powf(1.0 + strength * 0.75) * radius / dist.max(1e-6);
+                        let k = 1.0 + (target - 1.0) * (1.0 - p);
+                        ux *= k;
+                        uy *= k;
+                    }
+                }
+                ux /= aspect;
+                ((ux + center[0]) * w, (uy + center[1]) * h)
+            });
+            Outcome::Applied
+        }
+        "kaleidoscope" => {
+            // EXACT port of kaleidoscope.xml: polar mirror tiling around centerPoint.
+            let rcount = pf(params, "rcount", 6.0).max(1e-3);
+            let cp = pvec2(params, "centerPoint").unwrap_or([0.0, 0.0]);
+            let offset = pf(params, "offsetAngle", 0.0).to_radians();
+            let mirror = pb(params, "mirror", true);
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let ratio = w / h;
+            let rad = (360.0 / rcount).to_radians();
+            let origin = [cp[0] / 1000.0 + 0.5, -cp[1] / 1000.0 + 0.5];
+            let src = layer.clone();
+            resample(layer, &src, |px, py| {
+                let mut p = [(px / w - origin[0]) * ratio, py / h - origin[1]];
+                let r = (p[0] * p[0] + p[1] * p[1]).sqrt();
+                let a = p[1].atan2(p[0]);
+                let mut sa = a - rad * (a / rad).floor();
+                if mirror {
+                    sa = (sa - rad / 2.0).abs();
+                }
+                sa += offset;
+                let (s, c) = (sa.sin(), sa.cos());
+                // vec2(r, 0) * mat2(c, -s, s, c) = (r*c, -r*s).
+                p = [r * c, -r * s];
+                p[0] /= ratio;
+                p[0] += origin[0];
+                p[1] += origin[1];
+                (p[0] * w, p[1] * h)
+            });
+            Outcome::Applied
+        }
+        "squeeze" => {
+            // EXACT port of squeeze.xml: symmetric x/y squeeze.
+            let strength = pf(params, "strength", 0.0);
+            let str_ = strength / 2.0;
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let src = layer.clone();
+            resample(layer, &src, |px, py| {
+                let sx = (px / w - 0.5) * 2.0;
+                let sy = (py / h - 0.5) * 2.0;
+                let xdiv = (1.0 + (1.0 - sy.abs().powi(2)) * -str_).clamp(0.0, 2.0);
+                let ydiv = (1.0 + (1.0 - sx.abs().powi(2)) * str_).clamp(0.0, 2.0);
+                let ox = (sx / xdiv) / 2.0 + 0.5;
+                let oy = (sy / ydiv) / 2.0 + 0.5;
+                (ox * w, oy * h)
+            });
+            Outcome::Applied
+        }
+        "spinblur" => {
+            // EXACT port of spinblur.xml: rotational blur over angle degrees around (cx, cy).
+            let angle = pf(params, "angle", 5.0);
+            let center = [pf(params, "cx", 0.5), pf(params, "cy", 0.5)];
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let a = angle.to_radians();
+            let amin = a / 2.0;
+            let src = layer.clone();
+            let mut out = vec![[0.0f32; 4]; layer.px.len()];
+            for y in 0..layer.h {
+                for x in 0..layer.w {
+                    let idx = (y * layer.w + x) as usize;
+                    let nx = (x as f32 + 0.5) / w;
+                    let ny = (y as f32 + 0.5) / h;
+                    let v = [nx - center[0], ny - center[1]];
+                    let r = (v[0] * v[0] + v[1] * v[1]).sqrt();
+                    let l = std::f32::consts::TAU * r * angle / 360.0;
+                    let n = ((l * w).clamp(1.01, 100.01)) as i32;
+                    let base = src.px[idx];
+                    let mut acc = [base[0] * base[3], base[1] * base[3], base[2] * base[3], base[3]];
+                    for i in 1..n {
+                        let sa = -amin + a * i as f32 / n as f32;
+                        let (s, c) = (sa.sin(), sa.cos());
+                        // v * mat2(c, -s, s, c) = (v.x*c + v.y*s, -v.x*s + v.y*c).
+                        let rx = center[0] + v[0] * c + v[1] * s;
+                        let ry = center[1] - v[0] * s + v[1] * c;
+                        let sm = sample(&src, rx * w, ry * h);
+                        acc[0] += sm[0] * sm[3];
+                        acc[1] += sm[1] * sm[3];
+                        acc[2] += sm[2] * sm[3];
+                        acc[3] += sm[3];
+                    }
+                    let inv = 1.0 / n as f32;
+                    set_straight(&mut out[idx], [acc[0] * inv, acc[1] * inv, acc[2] * inv], acc[3] * inv);
+                }
+            }
+            layer.px = out;
+            Outcome::Applied
+        }
         _ => Outcome::Unimplemented,
     }
 }
@@ -1610,6 +2003,10 @@ mod tests {
             "com.alightcreative.glow", "com.alightcreative.inner-glow", "shadow",
             "com.alightcreative.solidcolor", "com.alightcreative.solidmatte", "rgb-gamma", "rgbsep", "offset", "com.alightcreative.replacecolor",
             "com.alightcreative.spotcolor",
+            // Session 8 shader ports (port from the reference GLSL in assets/effects).
+            "posterize", "rgb-mixer", "com.alightcreative.gradientmap", "cartoon", "lumastamper", "lumakey2", "lumakey3",
+            "stretch", "stretch2", "lensblur", "lensblur2", "zoomblur2", "circularripple",
+            "circularripple2", "pinchbulge", "pinchbulge2", "kaleidoscope", "squeeze", "spinblur",
         ];
         for short in implemented {
             let id = if short.contains('.') {
@@ -1643,6 +2040,115 @@ mod tests {
             assert_ne!(out, Outcome::Unimplemented, "{short} must be implemented");
             assert!(l.px.iter().all(|p| p.iter().all(|v| v.is_finite() && *v >= 0.0)), "{short} produced invalid pixels");
         }
+    }
+
+    #[test]
+    fn session8_shader_port_effects_do_the_expected_pixel_math() {
+        let params = |pairs: &[(&str, Value)]| -> Vec<(String, Value)> {
+            pairs.iter().map(|(n, v)| (n.to_string(), v.clone())).collect()
+        };
+        let run = |id: &str, pairs: &[(&str, Value)], l: &mut Layer| -> Outcome {
+            apply(id, &params(pairs), l, 1080, 0.0, 0.0, 1000.0)
+        };
+
+        // posterize: 0.5 with 10 steps, offset 0 -> (floor(5.05)-0.05)/10 = 0.495.
+        let mut l = Layer::filled(1, 1, [0.5, 0.5, 0.5, 1.0]);
+        assert_eq!(run("com.alightcreative.effects.posterize", &[], &mut l), Outcome::Applied);
+        assert!((l.px[0][0] - 0.495).abs() < 1e-3, "posterize: {:?}", l.px[0]);
+
+        // rgb-mixer: swap red and blue channels.
+        let red = rusone_core::Color::parse("#FFFF0000").unwrap();
+        let green = rusone_core::Color::parse("#FF00FF00").unwrap();
+        let blue = rusone_core::Color::parse("#FF0000FF").unwrap();
+        let mut l = Layer::filled(1, 1, [1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(
+            run("com.alightcreative.effects.rgb-mixer", &[("rmix", Value::Color(blue)), ("gmix", Value::Color(green)), ("bmix", Value::Color(red))], &mut l),
+            Outcome::Applied
+        );
+        assert!(l.px[0][2] > 0.99 && l.px[0][0] < 0.01, "channel mix: {:?}", l.px[0]);
+
+        // gradientmap: white -> color2, black -> color1.
+        let c1 = rusone_core::Color::parse("#FFFF0000").unwrap();
+        let c2 = rusone_core::Color::parse("#FF0000FF").unwrap();
+        let mut l = Layer::filled(2, 1, [1.0, 1.0, 1.0, 1.0]);
+        l.px[1] = [0.0, 0.0, 0.0, 1.0];
+        assert_eq!(run("com.alightcreative.gradientmap", &[("color1", Value::Color(c1)), ("color2", Value::Color(c2))], &mut l), Outcome::Applied);
+        assert!(l.px[0][2] > 0.99 && l.px[0][0] < 0.01, "white maps to color2: {:?}", l.px[0]);
+        assert!(l.px[1][0] > 0.99 && l.px[1][2] < 0.01, "black maps to color1: {:?}", l.px[1]);
+
+        // lumastamper: white -> colour, with invert the stamp is black.
+        let mut l = Layer::filled(1, 1, [1.0, 1.0, 1.0, 1.0]);
+        run("com.alightcreative.effects.lumastamper", &[("color", Value::Color(red))], &mut l);
+        assert!(l.px[0][0] > 0.99 && l.px[0][1] < 0.01, "stamped red: {:?}", l.px[0]);
+        let mut l = Layer::filled(1, 1, [1.0, 1.0, 1.0, 1.0]);
+        run("com.alightcreative.effects.lumastamper", &[("invert", Value::Bool(true))], &mut l);
+        assert!(l.px[0][3] < 0.01, "inverted stamp hides white: {:?}", l.px[0]);
+
+        // lumakey3: grey 0.5 at the high threshold -> half alpha; inverted -> other half.
+        let mut l = Layer::filled(1, 1, [0.5, 0.5, 0.5, 1.0]);
+        run("com.alightcreative.effects.lumakey3", &[("lowThreshold", Value::Float(0.0)), ("highThreshold", Value::Float(0.5)), ("feather", Value::Float(0.05)), ("weighted", Value::Bool(true))], &mut l);
+        // highA = 0.476, highB = 0.526, smoothstep(0.476,0.526,0.5) = 0.470 -> alpha 0.530.
+        assert!((l.px[0][3] - 0.530).abs() < 0.02, "lumakey3 alpha: {:?}", l.px[0]);
+        let mut l = Layer::filled(1, 1, [0.5, 0.5, 0.5, 1.0]);
+        run("com.alightcreative.effects.lumakey2", &[("lowThreshold", Value::Float(1.0)), ("highThreshold", Value::Float(1.0)), ("feather", Value::Float(0.05))], &mut l);
+        assert!(l.px[0][3] < 0.01, "lumakey2 removes below low threshold: {:?}", l.px[0]);
+
+        // stretch: scale 2 around the centre samples x/2 -> left destination reads the green.
+        let mut l = Layer::new(4, 1);
+        l.px = vec![[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0]];
+        assert_eq!(run("com.alightcreative.effects.stretch", &[("scale", Value::Float(2.0)), ("angle", Value::Float(0.0))], &mut l), Outcome::Applied);
+        assert!(l.px[0][1] > 0.5, "stretch scale 2: {:?}", l.px[0]);
+
+        // spinblur: angle 0 is the identity; a large angle spreads an off-centre impulse.
+        let mut l = Layer::new(16, 16);
+        l.px[8 * 16 + 12] = [1.0, 0.0, 0.0, 1.0];
+        let before = l.px.clone();
+        run("com.alightcreative.effects.spinblur", &[("angle", Value::Float(0.0)), ("cx", Value::Float(0.5)), ("cy", Value::Float(0.5))], &mut l);
+        assert_eq!(l.px, before, "spinblur angle 0 is identity");
+        let mut l = Layer::new(16, 16);
+        l.px[8 * 16 + 12] = [1.0, 0.0, 0.0, 1.0];
+        run("com.alightcreative.effects.spinblur", &[("angle", Value::Float(90.0)), ("cx", Value::Float(0.5)), ("cy", Value::Float(0.5))], &mut l);
+        let lit = l.px.iter().filter(|p| p[3] > 0.01).count();
+        assert!(lit > 3, "spinblur spreads the impulse: {lit}");
+
+        // lensblur: directional blur spreads an impulse; radius limits the blur to the rim.
+        let mut l = Layer::new(32, 32);
+        l.px[16 * 32 + 24] = [1.0, 0.0, 0.0, 1.0];
+        run("com.alightcreative.effects.lensblur", &[("strength", Value::Float(2.0)), ("radius", Value::Float(0.0)), ("cx", Value::Float(0.5)), ("cy", Value::Float(0.5))], &mut l);
+        assert!(l.px.iter().filter(|p| p[3] > 0.01).count() > 3, "lensblur spreads the impulse");
+
+        // kaleidoscope / squeeze / pinchbulge / circularripple: real geometric remaps.
+        let mut l = Layer::new(16, 16);
+        for y in 0..16u32 {
+            for x in 0..16u32 {
+                l.px[(y * 16 + x) as usize] = [x as f32 / 15.0, y as f32 / 15.0, 0.3, 1.0];
+            }
+        }
+        let before = l.px.clone();
+        assert_eq!(run("com.alightcreative.effects.kaleidoscope", &[("rcount", Value::Float(4.0))], &mut l), Outcome::Applied);
+        assert!(l.px.iter().zip(before.iter()).any(|(a, b)| (a[0] - b[0]).abs() > 0.02 || (a[1] - b[1]).abs() > 0.02), "kaleidoscope remaps the gradient");
+        let mut l = Layer::filled(4, 4, [0.2, 0.4, 0.6, 1.0]);
+        let before = l.px.clone();
+        run("com.alightcreative.effects.squeeze", &[("strength", Value::Float(0.0))], &mut l);
+        assert!(l.px.iter().zip(before.iter()).all(|(a, b)| (a[0] - b[0]).abs() < 1e-4));
+        let mut l = Layer::filled(17, 17, [0.2, 0.4, 0.6, 1.0]);
+        l.px[8 * 17 + 8] = [1.0, 0.0, 0.0, 1.0];
+        assert_eq!(run("com.alightcreative.effects.pinchbulge", &[("strength", Value::Float(-0.9)), ("radius", Value::Float(0.3))], &mut l), Outcome::Applied);
+        assert!(l.px[8 * 17 + 8][0] > 0.9, "pinch keeps the centre pixel");
+        let mut l = Layer::new(24, 24);
+        for y in 0..24u32 {
+            for x in 0..24u32 {
+                l.px[(y * 24 + x) as usize] = [x as f32 / 23.0, y as f32 / 23.0, 0.0, 1.0];
+            }
+        }
+        let before = l.px.clone();
+        assert_eq!(run("com.alightcreative.effects.circularripple", &[("strength", Value::Float(0.2)), ("frequency", Value::Float(3.0)), ("radius", Value::Float(0.3))], &mut l), Outcome::Applied);
+        assert!(l.px.iter().zip(before.iter()).any(|(a, b)| (a[0] - b[0]).abs() > 0.01), "circularripple moves pixels");
+
+        // cartoon: a flat layer quantises to 1/6 steps and stays opaque.
+        let mut l = Layer::filled(2, 2, [0.5, 0.5, 0.5, 1.0]);
+        assert_eq!(run("com.alightcreative.effects.cartoon", &[], &mut l), Outcome::Applied);
+        assert!((l.px[0][3] - 1.0).abs() < 0.01 && (l.px[0][0] * 6.0 - (l.px[0][0] * 6.0).round()).abs() < 0.02, "cartoon posterised: {:?}", l.px[0]);
     }
 
     #[test]

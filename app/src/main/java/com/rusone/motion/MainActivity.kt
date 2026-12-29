@@ -3,7 +3,6 @@ package com.rusone.motion
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -29,18 +28,21 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** Colours from the reference resources (res/values/colors.xml): A10/A9/A3/Y1/E1/W1/B1. */
 @Composable
 private fun RustOneTheme(content: @Composable () -> Unit) {
     val scheme = darkColorScheme(
-        primary = Color(0xFF35C6F4),
-        onPrimary = Color(0xFF04121A),
-        secondary = Color(0xFFE07A3C),
-        background = Color(0xFF10141F),
-        surface = Color(0xFF171C2A),
-        surfaceVariant = Color(0xFF232A3C),
-        onBackground = Color(0xFFE7ECF5),
-        onSurface = Color(0xFFE7ECF5),
-        error = Color(0xFFFF6B6B),
+        primary = Color(0xFF29E59C),
+        onPrimary = Color(0xFF0C0D13),
+        secondary = Color(0xFF00FFA8),
+        onSecondary = Color(0xFF0C0D13),
+        background = Color(0xFF191B27),
+        onBackground = Color(0xFFFFFFFF),
+        surface = Color(0xFF202332),
+        onSurface = Color(0xFFFFFFFF),
+        surfaceVariant = Color(0xFF242636),
+        onSurfaceVariant = Color(0xFFEAEAEC),
+        error = Color(0xFFF16586),
     )
     MaterialTheme(colorScheme = scheme, content = content)
 }

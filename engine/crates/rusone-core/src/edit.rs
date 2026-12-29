@@ -93,7 +93,8 @@ fn transform_track<'a>(tf: &'a mut Transform, prop: &str) -> Result<(&'a mut Tra
 /// Supported `op` values:
 /// `addShape`, `addText`, `addNull`, `delete`, `rename`, `setTransform`,
 /// `setBlending`, `setTiming`, `reorder`, `keyframe`, `keyframeRemove`,
-/// `effectAdd`, `effectRemove`, `effectParam`, `shapeParam`, `setFillColor`.
+/// `effectAdd`, `effectRemove`, `effectParam`, `shapeParam`, `setFillColor`,
+/// `setHidden`, `setProjectTitle`, `setTextContent`.
 pub fn apply_op(scene: &mut Scene, op: &Json) -> Result<String, String> {
     let kind = op.get("op").and_then(|v| v.as_str()).ok_or_else(|| "missing 'op'".to_string())?;
     match kind {
@@ -166,6 +167,33 @@ pub fn apply_op(scene: &mut Scene, op: &Json) -> Result<String, String> {
             let el = scene.element_mut(id).ok_or_else(|| format!("no element with id {id}"))?;
             el.label = Some(label);
             Ok("ok".into())
+        }
+        "setHidden" => {
+            let id = jid(op)?;
+            let hidden = op.get("hidden").and_then(|v| v.as_bool()).ok_or_else(|| "missing hidden".to_string())?;
+            let el = scene.element_mut(id).ok_or_else(|| format!("no element with id {id}"))?;
+            el.hidden = hidden;
+            Ok("ok".into())
+        }
+        "setProjectTitle" => {
+            let title = jstr(op, "title").ok_or_else(|| "missing title".to_string())?;
+            if title.trim().is_empty() {
+                return Err("title must not be empty".into());
+            }
+            scene.title = title;
+            Ok("ok".into())
+        }
+        "setTextContent" => {
+            let id = jid(op)?;
+            let content = jstr(op, "content").ok_or_else(|| "missing content".to_string())?;
+            let el = scene.element_mut(id).ok_or_else(|| format!("no element with id {id}"))?;
+            match &mut el.kind {
+                ElementKind::Text(t) => {
+                    t.content = content;
+                    Ok("ok".into())
+                }
+                _ => Err(format!("element {id} is not a text layer")),
+            }
         }
         "setTransform" => {
             let id = jid(op)?;
@@ -769,5 +797,31 @@ mod tests {
         apply_op(&mut s, &json!({"op":"setParent","id":id,"parent":null})).unwrap();
         assert_eq!(s.element(id).unwrap().parent, None);
         s.validate().unwrap();
+    }
+
+    #[test]
+    fn ui_ops_hidden_title_text_and_summary_fields() {
+        let mut s = scene();
+        let shape = apply_op(&mut s, &json!({"op":"addShape","template":".rect"})).unwrap().parse::<i64>().unwrap();
+        let text = apply_op(&mut s, &json!({"op":"addText","content":"Old"})).unwrap().parse::<i64>().unwrap();
+        apply_op(&mut s, &json!({"op":"setHidden","id":shape,"hidden":true})).unwrap();
+        assert!(s.element(shape).unwrap().hidden);
+        assert!(apply_op(&mut s, &json!({"op":"setHidden","id":shape})).is_err());
+        apply_op(&mut s, &json!({"op":"setProjectTitle","title":"Renamed Project"})).unwrap();
+        assert_eq!(s.title, "Renamed Project");
+        assert!(apply_op(&mut s, &json!({"op":"setProjectTitle","title":"  "})).is_err());
+        apply_op(&mut s, &json!({"op":"setTextContent","id":text,"content":"New \"text\""})).unwrap();
+        match &s.element(text).unwrap().kind {
+            ElementKind::Text(t) => assert_eq!(t.content, "New \"text\""),
+            other => panic!("expected text layer, got {other:?}"),
+        }
+        assert!(apply_op(&mut s, &json!({"op":"setTextContent","id":shape,"content":"x"})).is_err());
+        apply_op(&mut s, &json!({"op":"setFillColor","id":shape,"value":"#FF112233"})).unwrap();
+        apply_op(&mut s, &json!({"op":"setClippingMask","id":shape,"enabled":true})).unwrap();
+        let j = crate::eval::summary_json(&s);
+        assert!(j.contains("\"fillColor\":\"#FF112233\""), "{j}");
+        assert!(j.contains("\"clippingMask\":true"), "{j}");
+        assert!(j.contains("\"text\":\"New \\\"text\\\"\""), "{j}");
+        assert!(j.contains("\"hidden\":true"), "{j}");
     }
 }

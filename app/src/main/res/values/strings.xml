@@ -1,5 +1,141 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Brand strings are RustOne Motion. All other labels are taken from the decoded
+     reference APK resources (res/values/strings.xml of com.alightcreative.motion
+     5.0.273.1028433) with the same resource names. -->
 <resources>
     <string name="app_name">RustOne Motion</string>
     <string name="app_slogan">Edit Berat di HP Ringan. Ditenagai Rust.</string>
+    <string name="app_description">RustOne Motion — Motion Graphics Ringan, Performa Maksimal. RustOne Motion hadir sebagai solusi editing video dan animasi motion graphics di Android yang dibangun ulang dari nol menggunakan Rust. Tanpa beban memori berlebih dan bebas lag, RustOne Motion menghadirkan pengalaman mengedit frame-per-frame yang stabil, cepat, dan responsif bahkan di HP dengan RAM terbatas. Fitur Utama: Rust Core Engine (arsitektur ringan tanpa Garbage Collector), Kompatibilitas XML Penuh (layer, media, shape, text, null, audio), Keyframe &amp; Easing Presisi (Cubic Bezier + graph), Akselerasi Shader GPU, Pipeline Export Cepat (MP4, PNG, GIF). Satu aplikasi, performa tanpa kompromi.</string>
+
+    <!-- Common actions -->
+    <string name="save">Save</string>
+    <string name="delete">Delete</string>
+    <string name="group">Group</string>
+    <string name="duplicate">Duplicate</string>
+    <string name="cancel">Cancel</string>
+    <string name="button_ok">OK</string>
+    <string name="close_button">Close</string>
+    <string name="share">Share</string>
+    <string name="action_settings">Settings</string>
+    <string name="select_all">Select All</string>
+    <string name="none">None</string>
+    <string name="apply">Apply</string>
+    <string name="undo">Undo</string>
+    <string name="redo">Redo</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="rename">Rename</string>
+    <string name="remove">Remove</string>
+
+    <!-- Navigation / dashboard -->
+    <string name="tab_bar_home">Home</string>
+    <string name="tab_bar_projects">Projects</string>
+    <string name="activity_project_list">Projects</string>
+    <string name="my_elements">My Elements</string>
+    <string name="tutorial">Tutorial</string>
+    <string name="new_project">New Project</string>
+    <string name="create_new_project">Create New Project</string>
+    <string name="project_list_empty_state_title">No projects... yet!</string>
+    <string name="project_list_empty_state_first_row">Unleash your imagination,</string>
+    <string name="project_list_empty_state_second_row">create a project</string>
+    <string name="project_name">Project name</string>
+    <string name="project_list_item_details">%1$dx%2$d · %3$d ms · %4$s fps</string>
+
+    <!-- Editor -->
+    <string name="gs_add_title">Add</string>
+    <string name="shape">Shape</string>
+    <string name="text">Text</string>
+    <string name="string_null">Null</string>
+    <string name="freehand_drawing">Freehand Drawing</string>
+    <string name="fxtag_transform">Transform</string>
+    <string name="fxtag_opacity">Opacity</string>
+    <string name="fxtag_color">Color</string>
+    <string name="fxtag_visibility">Visibility</string>
+    <string name="effect_param_position">Position</string>
+    <string name="effect_param_scale">Scale</string>
+    <string name="effect_param_rotation">Rotation</string>
+    <string name="effect_param_opacity">Opacity</string>
+    <string name="effect_param_speed">Speed</string>
+    <string name="timing">Timing</string>
+    <string name="preview_normal">Preview: Final Result</string>
+    <string name="preview_mixed">Preview: 50% Transparent</string>
+    <string name="preview_no_effects">Preview: Without Effects</string>
+    <string name="add_effect">Add Effect</string>
+    <string name="effect_browser">Effect Browser</string>
+    <string name="layers">Layers</string>
+    <string name="blending">Blending</string>
+    <string name="graph_editor">Graph Editor</string>
+    <string name="edit_origin">Edit Origin</string>
+    <string name="polygon">Polygon</string>
+
+    <!-- Shape names (reference strings) -->
+    <string name="shape_rect">Rectangle</string>
+    <string name="shape_roundrect">Rounded Rectangle</string>
+    <string name="shape_callout">Callout</string>
+    <string name="shape_circle">Circle</string>
+    <string name="shape_triangle">Triangle</string>
+    <string name="shape_quad">Quad</string>
+    <string name="shape_poly">Polygon</string>
+    <string name="shape_star">Star</string>
+    <string name="shape_arrow">Arrow</string>
+    <string name="shape_line">Line</string>
+    <string name="shape_wideline">Wide Line</string>
+    <string name="shape_pie">Pie</string>
+    <string name="shape_arc">Arc</string>
+    <string name="shape_moon">Moon</string>
+    <string name="shape_teardrop">Teardrop</string>
+    <string name="shape_plus">Plus</string>
+    <string name="shape_multifoil">Multifoil</string>
+    <string name="shape_penta">Irregular Pentagon</string>
+    <string name="shape_stamp">Stamp</string>
+    <string name="shape_testshape">Test Shape</string>
+
+    <!-- Blend mode names (reference strings) -->
+    <string name="blend_normal">Normal</string>
+    <string name="blend_multiply">Multiply</string>
+    <string name="blend_screen">Screen</string>
+    <string name="blend_mask">Mask</string>
+    <string name="blend_clipping_mask">Clipping Mask</string>
+    <string name="blend_exclude">Exclude</string>
+    <string name="blend_diff">Difference</string>
+    <string name="blend_exclusion">Exclusion</string>
+    <string name="blend_lighten">Lighten</string>
+    <string name="blend_darken">Darken</string>
+    <string name="blend_darker_color">Darker Color</string>
+    <string name="blend_lighter_color">Lighter Color</string>
+    <string name="blend_color_burn">Color Burn</string>
+    <string name="blend_linear_burn">Linear Burn</string>
+    <string name="blend_color_dodge">Color Dodge</string>
+    <string name="blend_linear_dodge">Linear Dodge</string>
+    <string name="blend_overlay">Overlay</string>
+    <string name="blend_soft_light">Soft Light</string>
+    <string name="blend_hard_light">Hard Light</string>
+    <string name="blend_soft_overlay">Soft Overlay</string>
+    <string name="blend_vivid_light">Vivid Light</string>
+    <string name="blend_linear_light">Linear Light</string>
+    <string name="blend_pin_light">Pin Light</string>
+    <string name="blend_hue">Hue</string>
+    <string name="blend_saturation">Saturation</string>
+    <string name="blend_color">Color</string>
+    <string name="blend_luminance">Luminance</string>
+    <string name="blend_subtract">Subtract</string>
+    <string name="blend_divide">Divide</string>
+
+    <!-- Export (reference strings) -->
+    <string name="export">Export</string>
+    <string name="export_and_share">Export &amp; Share</string>
+    <string name="more_export_optoin">More Export Options</string>
+    <string name="video">Video</string>
+    <string name="gif">GIF</string>
+    <string name="export_png_seq">Export PNG Sequence</string>
+    <string name="export_jpeg_seq">Export JPEG Sequence</string>
+    <string name="export_xml_embed">Export XML Embedded</string>
+    <string name="export_current_frame_png">Export Current Frame as PNG</string>
+    <string name="export_project_package">Export Project Package</string>
+    <string name="export_res">Export Resolution</string>
+    <string name="frame_rate">Frame Rate</string>
+    <string name="quality">Quality</string>
+    <string name="exporting_video">Exporting Video</string>
+    <string name="exporting_gif">Exporting GIF</string>
+    <string name="exporting_image_seq">Exporting Image Sequence</string>
 </resources>

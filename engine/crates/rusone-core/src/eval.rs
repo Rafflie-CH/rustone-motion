@@ -95,8 +95,17 @@ pub fn summary_json_at(scene: &Scene, time_ms: f32) -> String {
             }
             _ => Vec::new(),
         };
+        let fill_hex = el
+            .fill_color
+            .as_ref()
+            .map(|t| t.evaluate(el.local_time(time_ms)).as_color().to_hex())
+            .unwrap_or_default();
+        let text_content = match &el.kind {
+            crate::model::ElementKind::Text(t) => t.content.clone(),
+            _ => String::new(),
+        };
         out.push_str(&format!(
-            "{{\"id\":{},\"tag\":\"{}\",\"label\":\"{}\",\"startTime\":{},\"endTime\":{},\"hidden\":{},\"effects\":{},\"animated\":{},\"kfTimes\":[{}],\"location\":[{},{},{}],\"scale\":[{},{}],\"rotation\":{},\"opacity\":{},\"blending\":\"{}\",\"effectIds\":[{}],\"template\":\"{}\",\"shapeParams\":[{}],\"parent\":{}}}",
+            "{{\"id\":{},\"tag\":\"{}\",\"label\":\"{}\",\"startTime\":{},\"endTime\":{},\"hidden\":{},\"effects\":{},\"animated\":{},\"kfTimes\":[{}],\"location\":[{},{},{}],\"scale\":[{},{}],\"rotation\":{},\"opacity\":{},\"blending\":\"{}\",\"effectIds\":[{}],\"template\":\"{}\",\"shapeParams\":[{}],\"fillColor\":\"{}\",\"clippingMask\":{},\"text\":\"{}\",\"parent\":{}}}",
             el.id,
             el.kind.xml_tag(),
             escaped(el.label.as_deref().unwrap_or("")),
@@ -116,6 +125,9 @@ pub fn summary_json_at(scene: &Scene, time_ms: f32) -> String {
                 _ => String::new(),
             },
             shape_params_json.join(","),
+            escaped(&fill_hex),
+            el.clipping_mask,
+            escaped(&text_content),
             el.parent.map(|p| p.to_string()).unwrap_or_else(|| "null".into())
         ));
     }

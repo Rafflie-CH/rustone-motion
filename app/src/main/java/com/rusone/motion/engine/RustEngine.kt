@@ -33,6 +33,9 @@ data class LayerInfo(
     val template: String = "",
     val shapeParams: List<ShapeParamInfo> = emptyList(),
     val parent: Long? = null,
+    val fillColor: String = "",
+    val clippingMask: Boolean = false,
+    val text: String = "",
 )
 
 data class KeyframeInfo(
@@ -168,6 +171,9 @@ object RustEngine {
                         }
                     },
                     parent = if (e.isNull("parent")) null else e.optLong("parent"),
+                    fillColor = e.optString("fillColor", ""),
+                    clippingMask = e.optBoolean("clippingMask", false),
+                    text = e.optString("text", ""),
                 )
             )
         }
