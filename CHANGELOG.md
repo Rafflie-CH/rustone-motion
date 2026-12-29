@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased — 2026-12-29 (session 7, docs + primary verification only)
+
+### Verified
+
+- Original Alight Motion XAPK 5.0.273.1028433 (`lmvd71.zip`, 111,617,428 B, sha256
+  `64ba044a…`) downloaded; `base.apk` SHA-256 `91d409e4e5c2e4232f0274afecdcea32c8cce212523b446b16247260677e36d1`
+  matches `manifest.json`.
+- Primary APK vs repo catalogues: 315/315 effects, 20/20 shapes; 13 preset XML
+  byte-identical to the community copy; 26 GLSL shader files in `assets/shaders/`
+  (21 `.frag`, 5 `.vert`) not used by the repo yet.
+- UI resources decoded with apktool 2.11.1 (Temurin JDK 17): 467 layout files,
+  3,326 strings, 1,224 dimens; `UI_REFERENCE.md` rewritten with measured values.
+- Rust tests re-run: 99 passed, 0 failed (57 core + 42 render).
+
+### Changed
+
+- Docs: `UI_REFERENCE.md`, `docs/REFERENCE_SOURCES.md` (new primary source row 7),
+  `PROGRESS.md` (session 7 + gap audit), `FITUR.md` (rows 8, 35, 42, 63 evidence),
+  `CLONE_VERIFICATION.md` (primary reference data, UI table), `TEST_REPORT.md` §11,
+  `README.md` (stale v0.2.0/89-test/53-effect text corrected to v0.3.1/99/65).
+- No code change, no version bump. FITUR counter unchanged: 37/66 JALAN (56.1%).
+
 ## 0.3.1 (APK v0.3.1) — 2026-12-28 (session 6)
 
 ### Added

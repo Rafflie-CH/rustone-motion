@@ -474,3 +474,86 @@ samples.
   artifacts: rusone-motion-apk 11,613,074 B; rust-tests-log 2,338 B (CI: 57 core + 42 render)
   ```
 - Still **debug-signed** (`RUSONE_*` secrets missing), not installed/run on a device.
+
+## 11. Session 7 (2026-12-29) — primary XAPK verification and doc audit
+
+No engine or Android code changed in this session. Rust tests were re-run locally to
+confirm the tree still passes before the docs commit:
+
+```bash
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo test --workspace --manifest-path engine/Cargo.toml
+```
+
+```
+rusone-core:   57 passed; 0 failed
+rusone-jni:     0 passed; 0 failed
+rusone-render: 42 passed; 0 failed
+exit=0    → 99 passed, 0 failed
+```
+
+Log: `/tmp/am_verify/cargo-test-session7.log` (session VM, not committed).
+
+### Primary XAPK verification (commands and results)
+
+```bash
+mkdir -p /tmp/am_verify && cd /tmp/am_verify
+wget -O lmvd71.zip "https://files.catbox.moe/lmvd71.zip"
+# lmvd71.zip 111,617,428 B
+sha256sum lmvd71.zip
+# 64ba044ae1e056fb3032027421dc30fc3af7a87f0eb835f1bbb0044d03b1439b
+unzip -q lmvd71.zip -d xapk && cat xapk/manifest.json
+# versionName 5.0.273.1028433, versionCode 1028433
+sha256sum xapk/base.apk
+# 91d409e4e5c2e4232f0274afecdcea32c8cce212523b446b16247260677e36d1  (matches manifest.json)
+unzip -q xapk/base.apk -d base
+ls base/assets/effects | wc -l     # 320
+ls base/assets/shapes  | wc -l     # 20
+ls base/assets/shaders             # 26 files: 21 .frag + 5 .vert
+```
+
+Catalogue comparison (python, repo `effect_catalog.json` / `shape_catalog.json`
+against the file lists from the primary APK):
+
+```
+repo 315 orig 320
+di orig tidak di repo: ['presets', 'resource', 'testimg.webp', 'textures', 'thumb']
+di repo tidak di orig: []
+shapes repo 20 orig 20 orig-repo [] repo-orig []
+diff -rq reference/am-docs/.../effects base/assets/effects
+# only: resource/ (4 extra webp), textures/ (1 extra webp) → all 315 effect XML + 13 presets identical
+```
+
+Tool setup and resource decode (in `/tmp/tools`, not committed):
+
+```bash
+curl -L -o jdk17.tar.gz "https://api.adoptium.net/v3/binary/latest/17/ga/linux/x64/jdk/hotspot/normal/eclipse"  # 193,630,735 B
+./jdk/bin/java -version    # openjdk 17.0.21.1
+curl -L -o apktool.jar "https://github.com/iBotPeaches/Apktool/releases/download/v2.11.1/apktool_2.11.1.jar"  # 24,562,875 B
+apktool --version          # 2.11.1
+apktool d -f -s -o decoded xapk/base.apk   # exit 0
+# apktool.yml: minSdk 24, targetSdk 36, versionCode 1028433, versionName 5.0.273.1028433
+# res/layout: 443 files; all layout* dirs: 467; strings 3,326; dimens 1,224
+```
+
+UI measurements from the decoded resources are recorded in `UI_REFERENCE.md`.
+No screenshots or runtime behaviour were captured: still **UNVERIFIED**.
+
+### Security check
+
+```bash
+grep -RInE "ghp_|github_pat_|AKIA|sk-[A-Za-z0-9]{10}|password=|token=" \
+  --exclude-dir=.git --exclude-dir=reference .
+```
+
+Only two matches: `PROGRESS.md` lines that describe the earlier `ghp_` redaction.
+No credential value in the working tree. `git log --all -S 'ghp_'` lists commits
+2ed5ebc and 881d226 because PROGRESS.md mentions the literal string; the old token
+itself was removed by the session 3 history rewrite. The user still has to revoke
+the old token that was pasted in chat.
+
+### Not run in session 7
+
+- Android build / instrumentation / device run (no JDK/SDK/emulator in the VM for
+  the app; the JDK in `/tmp/tools` was only used for apktool).
+- Any engine change: 250 effects, wgpu, video/audio, UI parity remain as in FITUR.md.

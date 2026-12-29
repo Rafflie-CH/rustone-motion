@@ -1,6 +1,61 @@
 # PROGRESS
 
-Last updated: 2026-12-28 (session 6). Read this file first in every session.
+Last updated: 2026-12-29 (session 7). Read this file first in every session.
+
+## Session 7 (2026-12-29) — primary XAPK verification + doc audit (no engine code change)
+
+- **Primary XAPK obtained and verified.** `wget https://files.catbox.moe/lmvd71.zip` →
+  111,617,428 B, sha256 `64ba044ae1e056fb3032027421dc30fc3af7a87f0eb835f1bbb0044d03b1439b`.
+  `manifest.json`: versionName **5.0.273.1028433**, versionCode 1028433. `base.apk`
+  157,356,721 B, SHA-256 `91d409e4e5c2e4232f0274afecdcea32c8cce212523b446b16247260677e36d1`
+  = manifest value. Details in `docs/REFERENCE_SOURCES.md` row 7.
+- **Tools prepared in /tmp (not in repo):** Temurin JDK 17 (`api.adoptium.net`, 193 MB),
+  apktool 2.11.1 jar (24.5 MB, `apktool --version` → `2.11.1`). `apktool d -f -s base.apk`
+  exit 0. No aapt/apksigner needed for this step.
+- **Asset comparison (primary vs repo):**
+  - effects: 320 entries = 315 effect XML + `presets/ resource/ textures/ thumb testimg.webp`;
+    catalogue 315/315, 0 missing on either side.
+  - shapes: 20/20, 0 missing on either side.
+  - `assets/effects/presets`: 13 files; byte-identical to the community copy.
+  - `assets/shaders`: **26** files (21 `.frag`, 5 `.vert`), not 16 as the brief expected.
+    Repo does not use them (CPU renderer; row 46 BELUM).
+- **UI primary data:** 467 layout files (443 in `res/layout`), 3,326 strings, 1,224
+  dimens decoded. Concrete values now in `UI_REFERENCE.md`: editor background
+  `#ff191b27`, select bar `#ff00ffa8`, navBar 42dp, select bar 42dp, play/info bars
+  46dp, timeline 280dp, panel 200dp, add button 73dp, add popup 251dp, timeline row
+  28dp, header 70dp, trim grip 30dp, 100dp/s time scale, project row 80dp / thumb
+  64dp, blend cell 60x80dp, 25 editor fragments (animation curve, move transform,
+  colour & fill, border & shadow, effects, camera, speed, text, live shape,
+  drawing, points, volume, …), export strings (Video, GIF, PNG/JPEG sequence,
+  XML embedded, project package).
+- **Gap audit vs earlier reports/history** (see below) — README and UI_REFERENCE had
+  stale numbers; fixed. No status in FITUR.md changed (counter still JALAN 37,
+  SEBAGIAN 13, BELUM DITES 11, BELUM 4, BLOCKED 1 → **37/66 = 56.1% JALAN**).
+- **Gap list:**
+  1. README said 89 tests / 53 of 315 effects / v0.2.0 / “TTF fonts not implemented”
+     — stale after sessions 5–6 (99 tests, 65/315, v0.3.1, TTF done). Fixed.
+  2. UI_REFERENCE said “Graph editor: not built | BELUM”, “19 built-in shapes”,
+     “uncompiled” — stale vs sessions 3–4 (Graph tab exists, engine tested; 20 shapes;
+     compiled in CI). Rewritten with primary data.
+  3. CHANGELOG had two “0.2.0” entries (session 2 no-APK section and session 4) — the
+     session 2 entry is an internal engine-only milestone, left as history to avoid
+     rewriting past records; the later 0.2.0 is the released version.
+  4. Brief expected 16 shaders in the APK; real count is 26 (21 frag + 5 vert).
+  5. Brief expected base.apk hash match — confirmed.
+  6. Session 7 brief’s docs audit found `CLONE_VERIFICATION.md` header still said 98
+     tests (now 99). Fixed.
+  7. Previous claim “reference APK not obtainable” is no longer true; the original
+     XAPK is now accessible from catbox. Row 8 stays BLOCKED only because no project
+     exported by the real app exists (no device/emulator run) — reason updated.
+- **Security scan:** `grep -RInE "ghp_|github_pat_|AKIA|sk-|token"` over the repo
+  (excluding `.git`, `reference/`) found only PROGRESS.md mentions of the pattern
+  `ghp_` describing the earlier redaction; no credential value in working tree.
+  `git log --all -S 'ghp_'` shows commits 2ed5ebc and 881d226 because PROGRESS.md text
+  mentions the literal `ghp_` — the earlier history rewrite still holds. Reminder:
+  the user must revoke the old token that was pasted in chat.
+- **Secrets:** `GITHUB_TOKEN` SET; `RUSONE_KEYSTORE_BASE64`, `RUSONE_KEYSTORE_PASSWORD`,
+  `RUSONE_KEY_ALIAS`, `RUSONE_KEY_PASSWORD` MISSING → release signing still BLOCKED.
+- Rust test re-run in this session: result in `TEST_REPORT.md` §11 / CI.
 
 ## Session 6 (2026-12-28) — 7 shader-ported effects, v0.3.1
 
@@ -220,11 +275,10 @@ Progress from FITUR.md: see the counter at the end of FITUR.md.
 
 ## Blockers
 
-### Blocker 1: Reference APK download
-- **Description:** `https://d.apkpure.com/b/XAPK/com.alightcreative.motion?version=latest` and mirrors return HTTP 403 Cloudflare challenge; apkcombo download needs JS.
-- **Impact:** Cannot inspect the real APK, cannot run reference import/export comparison, cannot verify UI pixel layout or rendering formulas.
-- **Work already done:** 3 mirror families tried (apkpure 403, apkmirror 403, apkcombo JS-only); used community decompile repos instead.
-- **Next action:** Provide the XAPK/APK file directly (upload or a link not behind Cloudflare) to enable primary verification.
+### Blocker 1: Reference APK download — LIFTED 2026-12-29 (session 7)
+- **Description (historical):** `https://d.apkpure.com/b/XAPK/com.alightcreative.motion?version=latest` and mirrors returned HTTP 403 Cloudflare challenge; apkcombo download needs JS.
+- **Resolution:** the user supplied `https://files.catbox.moe/lmvd71.zip`; downloaded and verified in session 7 (original XAPK 5.0.273.1028433, `base.apk` SHA-256 `91d409e4…` matches `manifest.json`). Assets compared (315/315 effects, 20/20 shapes, 26 shaders) and UI layout XML decoded with apktool 2.11.1. See `docs/REFERENCE_SOURCES.md` row 7 and `UI_REFERENCE.md`.
+- **Remaining gap:** a project exported by the real app cannot be produced here (no device/emulator) → row 8 stays BLOCKED; screenshots/runtime UI parity still UNVERIFIED.
 
 ### Blocker 2: No JDK / Android SDK / NDK in this VM
 - **Description:** No `java`, `gradle`, `sdkmanager`, `aapt`, `apksigner`.

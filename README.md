@@ -16,8 +16,8 @@ engine/                     Rust workspace
                             edit operations (JSON ops)
   crates/rusone-render/     CPU software renderer (shape rasteriser, TrueType text via
                             ab_glyph with bundled Lato / Archivo Black, nested scenes,
-                            camera view, decorations, PNG media fill, 65 CPU effects,
-                            PNG/GIF encoders)
+                            camera view, decorations, PNG media fill, 65 of 315 CPU
+                            effects, PNG/GIF encoders)
   crates/rusone-jni/        JNI facade for Android (lib rusone_jni.so)
   crates/rusone-cli/        `rusone` CLI: info / roundtrip / render / catalog
 app/                        Android app (Kotlin + Jetpack Compose), JNI bridge
@@ -56,28 +56,37 @@ CI (`.github/workflows/android.yml`) does exactly this, verifies the APK signatu
 ## Download / repository
 
 - Repository: https://github.com/Rafflie-CH/rustone-motion (branch `main`)
+- Latest release **v0.3.1**: https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.3.1
+  (`app-debug.apk`, 15,773,924 B, SHA-256 `c5f47580b713f494876015f69af943fb241fe663cbdd3477d093374315fa6658`,
+  debug-signed)
+- Release v0.3.0: https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.3.0
+  (`app-debug.apk`, 15,749,280 B, SHA-256 `e1b46d4d0e8fdf07f7e069c187ecb3ee25d1b3c34387cc6d760dd4d3dd9f33c4`)
+- Release v0.2.0: https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.2.0
+  (`app-debug.apk`, 13,100,140 B, SHA-256 `6f5c47218224c626ecfb65ecbebd1cdaa3396e1b580117896124de205694e03c`)
 - Release v0.1.0: https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.1.0
   (`app-debug.apk`, 12,982,384 B, SHA-256 `889031526621303188e113125fd1c7a6b40183be532fe451effd0e6e66e87a62`)
-- Release v0.2.0: https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.2.0
-  (`app-debug.apk`, 13,100,140 B, SHA-256 `6f5c47218224c626ecfb65ecbebd1cdaa3396e1b580117896124de205694e03c`,
-  debug-signed)
 - CI: `.github/workflows/android.yml` runs Rust tests, cargo-ndk, Gradle, `apksigner`,
-  SHA-256, artifact upload and Release on `v*` tags. Latest green run before this doc
-  commit: https://github.com/Rafflie-CH/rustone-motion/actions/runs/52332179005
-  (commit a84e01a; 89 Rust tests, APK built)
+  SHA-256, artifact upload and Release on `v*` tags. Latest green runs:
+  https://github.com/Rafflie-CH/rustone-motion/actions/runs/52357129957 (`main`,
+  commit 55fa12a) and https://github.com/Rafflie-CH/rustone-motion/actions/runs/52357134536
+  (`v0.3.1`); 99 Rust tests, APK built.
 
 ## Status in one paragraph
 
 The Rust core (XML scene format, keyframes, easing incl. cubic bezier, transforms,
-blend modes, 29 blend ids, 315-effect catalogue, 20-shape catalogue, editing operations)
-is implemented and covered by 89 passing tests. The software renderer produces real PNG
-frames and animated GIFs for shape and text layers with opacity, blend modes, parenting,
-gradients, clipping-mask layers, speed-map retiming and 53 of 315 effects (28 exact +
-24 approximate + lift) — see `examples/render_1000.png` and `examples/demo.gif`. The
-Android app (dashboard, editor, timeline, inspector, effects browser, graph editor,
-PNG/GIF/MP4 export, JNI bridge, project storage) compiles in CI into a **debug-signed**
-APK (`v0.2.0`) and passes `apksigner verify`, but has not been installed or run on a
-device yet, so its UI rows and the new MP4 export stay BELUM DITES. Release-key signing
-needs the `RUSONE_*` secrets. Video/audio decoding, GPU (wgpu) rendering, TTF fonts,
-effect-based masks and the remaining 262 effects are not implemented. Nothing is claimed
-as done without evidence; see TEST_REPORT.md.
+29 blend ids, 315-effect catalogue, 20-shape catalogue, editing operations) is
+implemented and covered by **99 passing tests** (57 core + 42 render). The software
+renderer produces real PNG frames and animated GIFs for shape and text layers with
+opacity, blend modes, parenting, gradients, clipping-mask layers, speed-map retiming,
+real TrueType text (Lato / Archivo Black), nested scenes, 2D camera view, PNG media
+fill, decorations and **65 of 315 effects** (37 exact + 27 approximate + lift) — see
+`examples/render_1000.png` and `examples/demo.gif`. The Android app (dashboard, editor,
+timeline, inspector, effects browser, graph editor, PNG/GIF/MP4 export, JNI bridge,
+project storage) compiles in CI into a **debug-signed** APK (`v0.3.1`) that passes
+`apksigner verify`, but it has not been installed or run on a device yet, so its UI rows
+and MP4 export stay BELUM DITES. Release-key signing needs the `RUSONE_*` secrets.
+Still not implemented: GPU (wgpu) rendering (row 46), video import (51), audio
+import/playback/export (52), the remaining 250 effects, and UI parity (64). The original
+Alight Motion XAPK 5.0.273.1028433 is now verified as a primary reference
+(`docs/REFERENCE_SOURCES.md` row 7). Exact status: **37/66 JALAN = 56.1%** in
+[FITUR.md](FITUR.md). Nothing is claimed as done without evidence; see TEST_REPORT.md.

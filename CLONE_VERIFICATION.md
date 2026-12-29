@@ -2,9 +2,12 @@
 
 Status: `JALAN` (works + tested with evidence), `SEBAGIAN`, `BELUM`, `BELUM DITES`,
 `BLOCKED`. Evidence references are the automated tests in TEST_REPORT.md
-(`cargo test --workspace --manifest-path engine/Cargo.toml`, 98 tests passing on
-2026-12-28) or CLI runs. Android UI rows are `BELUM DITES` until CI builds and a device /
-emulator run exists.
+(`cargo test --workspace --manifest-path engine/Cargo.toml`, 99 tests passing:
+57 core + 42 render; CI runs 52357129957/52357134536) or CLI runs. Android UI rows are
+`BELUM DITES` until CI builds and a device / emulator run exists. Reference column:
+since session 7 the original XAPK 5.0.273.1028433 is verified (`docs/REFERENCE_SOURCES.md`
+row 7): catalogues 315/315 effects, 20/20 shapes, 26 GLSL shaders, and UI layout XML
+decoded with apktool 2.11.1 (`UI_REFERENCE.md`).
 
 ## Feature Verification
 
@@ -35,14 +38,17 @@ emulator run exists.
 
 | Component | Position | Size | Spacing | State | Animation | Connected | Status |
 |-----------|----------|------|---------|-------|-----------|-----------|--------|
-| Timeline | ❌ unverified | ❌ | ❌ | code | ❌ | code | BELUM DITES |
-| Toolbar | ❌ | ❌ | ❌ | code | ❌ | code | BELUM DITES |
-| Inspector | ❌ | ❌ | ❌ | code | ❌ | code | BELUM DITES |
-| Preview | ❌ | ❌ | ❌ | code | ❌ | code | BELUM DITES |
-| Effects browser | ❌ | ❌ | ❌ | code | ❌ | code | BELUM DITES |
+| Timeline | reference measured from XML (280dp panel, 28dp rows, 70dp header, canvas 100dp/s); ours not compared | ref ✅ / ours ❌ | ref ✅ / ours ❌ | code | ❌ | code | BELUM DITES |
+| Toolbar | reference navBar 42dp, action bar, select bar 42dp, play/info bar 46dp; ours not compared | ref ✅ / ours ❌ | ❌ | code | ❌ | code | BELUM DITES |
+| Inspector | reference 25 fragments with dp sizes (see UI_REFERENCE.md); ours not compared | ref ✅ / ours ❌ | ❌ | code | ❌ | code | BELUM DITES |
+| Preview | reference SurfaceView + pixel/grid/solo/camera modes; ours not compared | ref ✅ / ours ❌ | ❌ | code | ❌ | code | BELUM DITES |
+| Effects browser | reference `effect_browser_activity` + typed setting rows + 60x80dp blend cells; ours not compared | ref ✅ / ours ❌ | ❌ | code | ❌ | code | BELUM DITES |
 
-No reference pixel measurements exist (no screenshots/runtime access to the reference
-app). When the APK is available, this section must be filled from real captures.
+Reference layout values are now measured from the primary APK resources (session 7).
+No screenshots, runtime states or transition timings exist for the reference app, and our
+own app has never been rendered on a device → pixel parity is NOT claimed and row 64 in
+FITUR.md stays BELUM. When an emulator is available, both apps must be captured and
+compared.
 
 ## Behavioral Verification
 
@@ -83,9 +89,10 @@ app). When the APK is available, this section must be filled from real captures.
 | Load project | data restored | loaded scene equals saved scene | ✅ | JALAN engine |
 | Export XML | stable serialisation | two round-trips byte-identical | ✅ | JALAN engine |
 | Import reference example XML (docs) | parsed correctly | `parses_minimal_scene_from_reference_docs`, `parses_effects_keyframes_and_easing` | ✅ | JALAN |
-| Import real Alight Motion export | data intact | — | ❌ no APK | BLOCKED |
-| Import our XML into Alight Motion | app opens file | — | ❌ no APK | BLOCKED |
-| Parse preset XML shipped in reference APK | no errors | 13/13 presets + 6/6 community example scenes accepted by `rusone info` (after removing the strict keyframe-order rule that real files break) | ✅ | JALAN (read-only parse) |
+| Import real Alight Motion export | data intact | — | ❌ original XAPK now available, but no real exported project exists (no device run) | BLOCKED |
+| Import our XML into Alight Motion | app opens file | — | ❌ no device/emulator run | BLOCKED |
+| Parse preset XML shipped in reference APK | no errors | 13/13 presets + 6/6 community example scenes accepted by `rusone info` (after removing the strict keyframe-order rule that real files break); session 7: 13 preset XML in the primary APK are byte-identical to those parsed | ✅ | JALAN (read-only parse) |
+| Reference asset catalogues match primary APK | 315 effects, 20 shapes | session 7: primary `assets/effects` 315 effect XML (+5 non-effect), `assets/shapes` 20; 0 missing on either side; `assets/shaders` 26 GLSL files (not used by repo) | ✅ | JALAN (verified) |
 
 ## Android / release verification
 

@@ -23,7 +23,7 @@ marked `UNVERIFIED`.
 | 5 | Project save / load through files with full state | JALAN (engine) | `rusone-core::save_project_file` / `load_project_file` | T-core `tests::project_file_save_and_load_roundtrip` (5 layers, keyframes, 2 effects) | Android storage layer (`ProjectStore.kt`) BELUM DITES |
 | 6 | Format versions 106 / 107 (preset) / 108 (multi-keyframe speedMap) | JALAN | `Scene::effective_ffver` | T-core `model::tests::ffver_upgrades_for_speed_maps_and_presets` | |
 | 7 | Validation (ids unique, parent links, keyframe order, time window) | JALAN | `Scene::validate`, errors surfaced as Java exceptions | T-core `model::tests::validation_catches_bad_data`, `xml::tests::errors_are_explicit` | |
-| 8 | Import a project exported by the real Alight Motion app | BLOCKED | — | — | Reference APK not obtainable (PROGRESS blocker 1). Format compatibility is "PARTIAL / UNVERIFIED" |
+| 8 | Import a project exported by the real Alight Motion app | BLOCKED | — | — | The original XAPK 5.0.273.1028433 is now available and verified (session 7, `docs/REFERENCE_SOURCES.md` row 7), but no project exported by the real app exists yet (the app cannot be run here: no device/emulator). Format compatibility is "PARTIAL / UNVERIFIED" |
 
 ## 2. Layers
 
@@ -75,7 +75,7 @@ marked `UNVERIFIED`.
 
 | # | Feature | Status | Implementation | Evidence | Notes |
 |---|---------|--------|----------------|----------|-------|
-| 35 | Shape template catalogue (20 from reference assets) | JALAN | `data/shape_catalog.json`, `catalog.rs` | T-core `catalog_counts_match_reference_assets`, `shapes_have_expected_templates` | |
+| 35 | Shape template catalogue (20 from reference assets) | JALAN | `data/shape_catalog.json`, `catalog.rs` | T-core `catalog_counts_match_reference_assets`, `shapes_have_expected_templates`; session 7: original XAPK `assets/shapes` 20/20 match, 0 missing on either side | |
 | 36 | Shape path generation | JALAN (engine) | All 20 catalogue templates in `shapes.rs`: rect, roundrect (+ callout tail), circle, triangle, quad, penta, poly, star, multifoil, plus, line, wideline, arrow, pie, arc, moon, teardrop, **stamp** (rounded rect with edge perforation notches ported from the reference `stamp.xml` script), **testshape** (5-point outline with `test` notch, from `testshape.xml`) | T-core `shapes::tests::*` incl. `stamp_has_perforation_notches_and_testshape_has_notch` | `stamp` notches are modelled as even-odd circular cut-outs at the script's perforation centres (Bezier rounding of the notches not reproduced); `testshape` is deprecated in the reference |
 | 37 | Fill: solid color | JALAN | `fill_color` track | T-core render tests | |
 | 38 | Fill: gradient (linear/radial/sweep, optional stops) | JALAN (our mapping) | `GradientEval` | T-core `gradient_fill_and_text_render` | Gradient coordinate space is UNVERIFIED; multi-stop attribute names guessed from community notes |
@@ -87,7 +87,7 @@ marked `UNVERIFIED`.
 
 | # | Feature | Status | Implementation | Evidence | Notes |
 |---|---------|--------|----------------|----------|-------|
-| 42 | Effect catalogue (315 ids, categories, parameter definitions) | JALAN | `data/effect_catalog.json` (generated from decompiled assets) | T-core `catalog::tests::*` | Only metadata; no shader code |
+| 42 | Effect catalogue (315 ids, categories, parameter definitions) | JALAN | `data/effect_catalog.json` (generated from decompiled assets) | T-core `catalog::tests::*`; session 7: original XAPK `assets/effects` 320 entries = 315 effect XML + 5 non-effect entries, 315/315 match the repo catalogue; 13 preset XML byte-identical to the community copy | Only metadata; no shader code. Original APK also ships 26 GLSL shader files (`assets/shaders/`, 21 `.frag` + 5 `.vert`) not used by the repo |
 | 43 | Add / remove effect, set parameter, keyframe parameter (engine) | JALAN | `effectAdd`, `effectRemove`, `effectParam`, `keyframe {kind:"effect"}` | T-core edit tests | |
 | 44 | Effect execution in renderer | SEBAGIAN | **37 exact** (gaussianblur, boxblur, boxblur2, boxblur3, fastboxblur, brightcont, brightcont2, invert, exposure, mosaic, pixelate, sharpen, unsharpmask, noise3, vignette, coloradj, hueshift, threshold, fade, lumakey, chromakey, highlightshadow, wavewarp, swirl, zoomblur, channelmap, dblur, feather, glow, inner-glow, solidcolor, solidmatte, rgb-gamma, rgbsep, offset, replacecolor, spotcolor — the last 7 ported line-by-line from their reference GLSL shaders in session 6) + `lift` (special) + **27 approximate** (softglow, colortemperature, colortune, colorbalance, colortint, colorize, palettemap, mirror, tile, findedges, satvib, channelmaphsv, dissolve, wipe, wipe2, flicker, flicker2, blink, blink2, transform, colorhot, colorhot2, flip, noise, maskblur, mattechoke, shadow) | T-core `every_implemented_effect_runs_with_defaults` (each id exists in the catalogue and runs with catalogue defaults), `color_and_matte_effects_do_the_expected_pixel_math`, `geometric_effects_move_pixels`, `new_effects_do_the_expected_pixel_math`, `mask_effects_and_parameters_work`, `session6_shader_port_effects_do_the_expected_pixel_math`, render tests | **65 of 315**. Remaining 250 are reported in `unimplemented_effects` (never silently ignored). Reference GLSL shaders for all 315 effects exist in `reference/am-docs/decompiled_apk/assets/effects/*.xml` and can be ported one by one; exact formulas for the 27 approximate effects are UNVERIFIED |
 | 45 | Parameter metadata for all effects | JALAN | `catalog.rs` | T-core | Defaults/ranges/tags available to UI |
@@ -134,7 +134,7 @@ calls and real TTF fonts in engine text; these are compiled by CI only and are s
 
 | # | Feature | Status | Evidence | Notes |
 |---|---------|--------|----------|-------|
-| 63 | Reference UI layout analysis | SEBAGIAN | `UI_REFERENCE.md` | Based on vendor/community docs; no screenshots or runtime access → coordinates UNVERIFIED |
+| 63 | Reference UI layout analysis | SEBAGIAN | `UI_REFERENCE.md` | Session 7 (2026-12-29): original XAPK 5.0.273.1028433 decoded with apktool 2.11.1 on Temurin JDK 17 → 467 layout files (443 in `res/layout`), 3,326 strings, 1,224 dimens; main screens, ids, dp sizes, colours, 25 editor fragments and export strings recorded in `UI_REFERENCE.md`. Remaining gap: no screenshots/runtime states/transition timings; Compose home content not visible in XML |
 | 64 | UI matching reference layout/spacing/animation | BELUM | — | Needs reference APK + device testing |
 
 ## Build / release
@@ -173,3 +173,7 @@ Session 6: row 44 effects 58 → 65 of 315 — `solidcolor`, `solidmatte`, `rgb-
 `rgbsep`, `offset`, `replacecolor`, `spotcolor` ported from their reference shaders
 (`solidmatte` `screenSpace` not modelled; `offset` wrap uses clamped bilinear at the
 seam), test `session6_shader_port_effects_do_the_expected_pixel_math`; 99 Rust tests.
+Session 7 (2026-12-29, docs + primary verification only): original XAPK 5.0.273.1028433
+verified, 315/315 effects and 20/20 shapes confirmed against the primary APK, UI layout
+XML decoded for row 63 evidence; no status changed. Counter remains JALAN 37, SEBAGIAN
+13, BELUM DITES 11, BELUM 4, BLOCKED 1 → **37/66 = 56.1% JALAN**.
