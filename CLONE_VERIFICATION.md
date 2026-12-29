@@ -124,3 +124,5 @@ compared.
 | [52354569333](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52354569333) | 5fef36a | tag v0.3.0 | success; Release v0.3.0 published (artifact 11,599,675 B, apksigner Verifies v2 true) |
 | [52357129957](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52357129957) | 55fa12a | push main | success (99 Rust tests) |
 | [52357134536](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52357134536) | 55fa12a | tag v0.3.1 | success; Release v0.3.1 published (artifact 11,613,074 B, apksigner Verifies v2 true) |
+| [52357972403](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52357972403) | 4b7fb16 | push main | success (docs v0.3.1 release evidence; not recorded in the table until session 7) |
+| [52507796409](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52507796409) | 55000b0 | push main | success (session 7 docs: primary XAPK verification, UI decode, doc audit) |
