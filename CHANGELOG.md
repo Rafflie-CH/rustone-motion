@@ -1,5 +1,52 @@
 # Changelog
 
+## Unreleased — 2026-12-29 (session 8, UI rebuild + 19 effects + release signing, v0.4.0)
+
+### Added
+
+- Android UI rewritten from the decoded primary reference resources: reference colours
+  (A10 `#191B27`, A9 `#202332`, A11 `#141620`, A3 `#242636`, Y1 `#00FFA8`, E1 `#29E59C`),
+  editor nav bar 42dp, action bar 42dp (Undo / Redo / Play / Add / Close), play bar 46dp
+  with 2dp playback meter and frame step, timeline 280dp (70dp header, 42dp ruler,
+  28dp rows, 100dp/s, frame/half-second/second ticks, 1.5dp playhead, 30dp trim grips,
+  keyframe drag, trim drag, bar-drag scroll, visibility toggle), 200dp panel with 10
+  fragments (Elements, Transform, Color, Effects, Blending, Graph, Speed, Timing, Text,
+  Shape), 73dp floating add button, 251dp add popup with 48dp shape cells + Text/Null,
+  29 blend cells, export dialog (MP4, GIF, PNG Sequence, JPEG Sequence, XML Embedded,
+  Current Frame PNG), dashboard rows 80dp with 64dp engine-rendered thumbnails and
+  create/rename/duplicate/delete.
+- Engine ops `setHidden`, `setProjectTitle`, `setTextContent`; summary JSON gains
+  `fillColor`, `clippingMask`, `text`.
+- 19 effects ported from the reference GLSL shaders: `posterize`, `rgb-mixer`,
+  `gradientmap`, `cartoon`, `lumastamper`, `lumakey2`, `lumakey3`, `stretch`,
+  `stretch2`, `lensblur`, `lensblur2`, `zoomblur2`, `circularripple`,
+  `circularripple2`, `pinchbulge`, `pinchbulge2`, `kaleidoscope`, `squeeze`,
+  `spinblur` → **84 of 315** (56 exact + 27 approximate + lift).
+- Release signing: RSA-2048 keystore (alias `rusone`, DN `CN=RustOne, OU=Dev, O=RustOne,
+  L=ID, ST=ID, C=ID`) stored only as GitHub Actions repo secrets
+  (`RUSONE_KEYSTORE_BASE64`, `RUSONE_KEYSTORE_PASSWORD`, `RUSONE_KEY_ALIAS`,
+  `RUSONE_KEY_PASSWORD`). CI now builds `assembleRelease` and signs with the release key.
+
+### Verified
+
+- Rust tests: 101 passed, 0 failed (58 core + 43 render).
+- Local `gradle :app:assembleRelease` BUILD SUCCESSFUL; local APK 13,599,155 B,
+  SHA-256 `c7b931ccecc2b3c13738fa816e4cb50c79b25cddf5f144146eb8dfdb3526e12e`,
+  apksigner Verifies v2 true cert CN=RustOne, 16 KB aligned.
+- CI run 52582188584 (main, 04c2f89) success; tag run 52583225941 success.
+- Release v0.4.0: `app-release.apk` 13,582,323 B, SHA-256
+  `5852be6a4a2b946c210234d9bcda55bd1e66fb4d4837f686dbbc93707dcfc45f` (matches
+  `apk.sha256`), apksigner Verifies, v2 true, CN=RustOne, 3 ABIs, 16 KB aligned.
+- FITUR counter: JALAN 38, SEBAGIAN 12, BELUM DITES 11, BELUM 3, BLOCKED 1 →
+  **38/66 = 57.6% JALAN**.
+
+### Not done
+
+- App never installed/launched (no /dev/kvm → no emulator): rows 49, 53–62 stay
+  BELUM DITES; visual parity unverified.
+- 231 of 315 effects, wgpu shader pipeline, video/audio import, project package export,
+  select bar/multi-select/group, 15 of the 25 reference fragments.
+
 ## Unreleased — 2026-12-29 (session 7, docs + primary verification only)
 
 ### Verified

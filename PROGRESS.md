@@ -1,6 +1,67 @@
 # PROGRESS
 
-Last updated: 2026-12-29 (session 7). Read this file first in every session.
+Last updated: 2026-12-29 (session 8). Read this file first in every session.
+
+## Session 8 (2026-12-29) — UI rebuilt from reference resources, 19 shader ports, release-signed v0.4.0
+
+- **Tools re-prepared in /tmp (VM /tmp was wiped):** rustup + targets
+  aarch64-linux-android/armv7-linux-androideabi/x86_64-linux-android, cargo-ndk 4.1.2,
+  Temurin JDK 17, apktool 2.11.1, Gradle 8.11.1, Android SDK cmdline-tools, platform-tools,
+  platforms;android-36, build-tools;36.0.0, ndk;28.2.13676358 (`sdkmanager` exit 0).
+  No `/dev/kvm` → no emulator possible; app still never run on a device.
+- **Primary XAPK re-verified:** `base.apk` SHA-256
+  `91d409e4e5c2e4232f0274afecdcea32c8cce212523b446b16247260677e36d1` matches; decoded again
+  with apktool (`res/layout` 443 files, 3,326 strings, 1,224 dimens) and used as the
+  source for the UI rewrite.
+- **Engine (`cargo test --workspace --manifest-path engine/Cargo.toml` → 101 passed, 0 failed:
+  58 core + 43 render; was 99):**
+  - New ops: `setHidden`, `setProjectTitle`, `setTextContent`; summary JSON gains
+    `fillColor`, `clippingMask`, `text`. Test `ui_ops_hidden_title_text_and_summary_fields`.
+  - 19 effects ported line-by-line from the reference GLSL shaders in
+    `reference/am-docs/decompiled_apk/assets/effects/*.xml`: posterize, rgb-mixer,
+    gradientmap, cartoon, lumastamper, lumakey2, lumakey3, stretch, stretch2, lensblur,
+    lensblur2, zoomblur2, circularripple, circularripple2, pinchbulge, pinchbulge2,
+    kaleidoscope, squeeze, spinblur → **84 of 315** (56 exact + 27 approximate + `lift`).
+    Test `session8_shader_port_effects_do_the_expected_pixel_math`.
+- **Android UI rewritten** (compiled into the release APK, never run on a device):
+  - `EditorScreen.kt`: reference colours (A10/A11/A9/A3/A4/A7/Y1/E1/D2/I2), navBar 42dp
+    with 40dp back + title + time, action bar 42dp (Undo/Redo/Play/Add/Close), preview A11
+    with pinch/pan, play bar 46dp (undo/redo/prev frame/play/next frame/Export + 2dp
+    progress line), timeline 280dp (70dp header, 42dp ruler, 28dp rows, 100dp/s, frame/
+    half-second/second ticks, 1.5dp playhead, 30dp trim grips, kf drag, trim drag, bar drag
+    scroll, visibility toggle), panel 200dp with 10 tabs (Elements, Transform, Color,
+    Effects, Blending, Graph, Speed, Timing, Text, Shape), floating add button 73dp,
+    add popup 251dp with 20 shape cells 48dp + Text/Null tabs, 29 blend modes, export
+    dialog with reference strings (Video, GIF, PNG/JPEG Sequence, XML Embedded, Current
+    Frame PNG).
+  - `DashboardScreen.kt`: rows 80dp, 64dp thumbnails rendered by the Rust engine, 5dp
+    radius, 16sp/13sp text, create/rename/duplicate/delete, empty-state strings.
+  - `strings.xml`: non-brand labels copied from the decoded reference strings with the
+    same resource names; `EditorViewModel`: `stepFrame`, `setHidden`, `toggleLayerHidden`,
+    `renameProject`, `setTextContent`, `setFillColor`, `exportXml`, `exportSequence`
+    (PNG + JPEG via Bitmap).
+- **Release signing done:** generated a 2048-bit RSA keystore (alias `rusone`, DN
+  `CN=RustOne, OU=Dev, O=RustOne, L=ID, ST=ID, C=ID`) in /tmp, set the 4 repo secrets
+  `RUSONE_KEYSTORE_BASE64`, `RUSONE_KEYSTORE_PASSWORD`, `RUSONE_KEY_ALIAS`,
+  `RUSONE_KEY_PASSWORD` through the GitHub REST API with a sealed box; keystore and
+  passwords are not in the repo or chat (values never printed).
+- **Builds:** local `cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o app/src/main/jniLibs
+  build --release -p rusone-jni` exit 0; local `gradle :app:assembleRelease --no-daemon`
+  (JDK 17, ANDROID_HOME=/tmp/sdk) → BUILD SUCCESSFUL, `app-release.apk` 13,599,155 B.
+  CI run 52582188584 (main, commit 04c2f89) **success** (Rust tests 101 + release APK
+  signed with CN=RustOne); tag v0.4.0 run 52583225941 **success**.
+  Release https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.4.0 :
+  `app-release.apk` 13,582,323 B, SHA-256
+  `5852be6a4a2b946c210234d9bcda55bd1e66fb4d4837f686dbbc93707dcfc45f` (matches
+  `apk.sha256`), `apksigner` Verifies, v2 true, cert CN=RustOne (cert SHA-256
+  `018d1f8824b6dcacfd6674d89f93bfdf5e7bf7288eee0613241b24da9eda948c`), 3 ABIs, all
+  `.so` 16 KB aligned (`zipalign -c -P 16` OK).
+- **FITUR counter:** JALAN 38, SEBAGIAN 12, BELUM DITES 11, BELUM 3, BLOCKED 1 →
+  **38/66 = 57.6% JALAN** (row 44 84/315, row 64 BELUM→SEBAGIAN, row 66 SEBAGIAN→JALAN).
+- **Still open:** rows 49, 53–62 (never run on a device/emulator — no /dev/kvm);
+  wgpu/GPU shader pipeline (46); 231 effects; video/audio import (51, 52); release
+  package export; select bar/multi-select/group; 15 of the 25 reference fragments not
+  built; visual parity unverified. Old chat token still needs revoking by the user.
 
 ## Session 7 (2026-12-29) — primary XAPK verification + doc audit (no engine code change)
 
@@ -289,6 +350,14 @@ Progress from FITUR.md: see the counter at the end of FITUR.md.
 - **Description:** No GitHub credentials in the environment. Token pasted into chat was intentionally not used.
 - **Impact:** Repository not created, no push, no CI run, no Release, no APK artifact.
 - **Next action:** Save the PAT as Freebuff project secret `GITHUB_TOKEN` (Settings → Project settings → Secrets), plus signing secrets `RUSONE_KEYSTORE_BASE64`, `RUSONE_KEYSTORE_PASSWORD`, `RUSONE_KEY_ALIAS`, `RUSONE_KEY_PASSWORD`.
+
+### Blocker 4: release signing secrets — LIFTED 2026-12-29 (session 8)
+- **Description (historical):** `RUSONE_KEYSTORE_BASE64`, `RUSONE_KEYSTORE_PASSWORD`, `RUSONE_KEY_ALIAS`, `RUSONE_KEY_PASSWORD` were not set, so releases were debug-signed.
+- **Resolution:** session 8 generated a release keystore in /tmp and set all four repo secrets through the GitHub REST API; CI built and signed `app-release.apk` (CN=RustOne) for v0.4.0 (run 52583225941).
+- **Remaining gap:** the APK has still not been installed or launched on a device; that is tracked under rows 49 and 53–62.
+
+### Blocker 2 (update 2026-12-29, session 8): toolchain can be installed in /tmp
+- JDK 17, Gradle 8.11.1, Android SDK 36, NDK r28c, cargo-ndk, Rust Android targets were installed in /tmp in session 8, so local `assembleRelease` works. No `/dev/kvm` exists, so no emulator can run here.
 
 ## Next steps
 

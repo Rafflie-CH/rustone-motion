@@ -557,3 +557,69 @@ the old token that was pasted in chat.
 - Android build / instrumentation / device run (no JDK/SDK/emulator in the VM for
   the app; the JDK in `/tmp/tools` was only used for apktool).
 - Any engine change: 250 effects, wgpu, video/audio, UI parity remain as in FITUR.md.
+
+## 12. Session 8 (2026-12-29) — UI rebuild, 19 shader ports, release-signed v0.4.0
+
+Environment (tools live in /tmp, not committed): rustup stable 1.101.0 with targets
+aarch64-linux-android/armv7-linux-androideabi/x86_64-linux-android, cargo-ndk 4.1.2,
+Temurin JDK 17, apktool 2.11.1, Gradle 8.11.1, Android SDK
+(`platform-tools`, `platforms;android-36`, `build-tools;36.0.0`, `ndk;28.2.13676358`,
+`sdkmanager` exit 0). No `/dev/kvm`: no emulator could be started.
+
+Primary reference re-check:
+
+```bash
+sha256sum /tmp/am_ref/xapk/base.apk
+# 91d409e4e5c2e4232f0274afecdcea32c8cce212523b446b16247260677e36d1  (matches manifest.json)
+/tmp/tools/apktool d -f -s /tmp/am_ref/xapk/base.apk -o /tmp/am_ref/decoded   # exit 0
+# res/layout: 443 files; strings 3,326; dimens 1,224
+```
+
+Rust tests (local, full workspace):
+
+```bash
+cargo test --workspace --manifest-path engine/Cargo.toml
+# rusone-core: 58 passed; 0 failed   (was 57; +ui_ops_hidden_title_text_and_summary_fields)
+# rusone-render: 43 passed; 0 failed  (was 42; +session8_shader_port_effects_do_the_expected_pixel_math)
+# total: 101 passed, 0 failed
+```
+
+The first session-8 render run failed 2 tests and was fixed honestly (gradientmap id
+needed the `com.alightcreative.` namespace in the catalogue-default test; lumakey3
+expected alpha corrected from 0.5 to 0.530 after recomputing the shader formula;
+kaleidoscope / pinchbulge test fixtures changed to gradient / 17x17 layers where the
+shader geometry is well-defined).
+
+Native Android build and release signing:
+
+```bash
+cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../app/src/main/jniLibs \
+  build --release -p rusone-jni                       # exit 0, 3 .so written
+# keystore generated in /tmp (alias rusone, CN=RustOne), 4 repo secrets set via REST API
+gradle :app:assembleRelease --no-daemon               # BUILD SUCCESSFUL in 2m 6s
+apksigner verify --verbose --print-certs app-release.apk
+#  Verifies; v2 true; Signer #1 CN=RustOne, OU=Dev, O=RustOne, L=ID, ST=ID, C=ID
+#  cert SHA-256 018d1f8824b6dcacfd6674d89f93bfdf5e7bf7288eee0613241b24da9eda948c
+zipalign -c -P 16 -v 4 app-release.apk                 # all 3 librusone_jni.so OK
+```
+
+A first local Gradle attempt failed in `:app:compileReleaseKotlin`
+(`max(viewportDp, ...)` on `Dp` has no overload); replaced by an if-expression and
+rebuilt green.
+
+CI / Release:
+
+- Run [52582188584](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52582188584)
+  (main, commit 04c2f89): success — `Rust engine tests`, `Build and sign APK`.
+- Tag `v0.4.0` → run
+  [52583225941](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52583225941):
+  success. Release https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.4.0
+  assets: `app-release.apk` 13,582,323 B, `apk.sha256`.
+  Downloaded release APK re-verified locally: SHA-256
+  `5852be6a4a2b946c210234d9bcda55bd1e66fb4d4837f686dbbc93707dcfc45f` (= `apk.sha256`),
+  `apksigner` Verifies v2 true cert CN=RustOne, `zipalign -c -P 16` OK (3 ABIs).
+  Version 0.4.0 (versionCode 5), minSdk 26, targetSdk 36, label RustOne Motion.
+
+NOT run: install/launch on device or emulator, instrumentation tests, MP4 export
+execution, screenshots. Rows 49, 53–62 remain BELUM DITES; row 64 SEBAGIAN (visual
+parity unverified).

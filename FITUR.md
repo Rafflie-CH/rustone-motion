@@ -89,7 +89,7 @@ marked `UNVERIFIED`.
 |---|---------|--------|----------------|----------|-------|
 | 42 | Effect catalogue (315 ids, categories, parameter definitions) | JALAN | `data/effect_catalog.json` (generated from decompiled assets) | T-core `catalog::tests::*`; session 7: original XAPK `assets/effects` 320 entries = 315 effect XML + 5 non-effect entries, 315/315 match the repo catalogue; 13 preset XML byte-identical to the community copy | Only metadata; no shader code. Original APK also ships 26 GLSL shader files (`assets/shaders/`, 21 `.frag` + 5 `.vert`) not used by the repo |
 | 43 | Add / remove effect, set parameter, keyframe parameter (engine) | JALAN | `effectAdd`, `effectRemove`, `effectParam`, `keyframe {kind:"effect"}` | T-core edit tests | |
-| 44 | Effect execution in renderer | SEBAGIAN | **37 exact** (gaussianblur, boxblur, boxblur2, boxblur3, fastboxblur, brightcont, brightcont2, invert, exposure, mosaic, pixelate, sharpen, unsharpmask, noise3, vignette, coloradj, hueshift, threshold, fade, lumakey, chromakey, highlightshadow, wavewarp, swirl, zoomblur, channelmap, dblur, feather, glow, inner-glow, solidcolor, solidmatte, rgb-gamma, rgbsep, offset, replacecolor, spotcolor — the last 7 ported line-by-line from their reference GLSL shaders in session 6) + `lift` (special) + **27 approximate** (softglow, colortemperature, colortune, colorbalance, colortint, colorize, palettemap, mirror, tile, findedges, satvib, channelmaphsv, dissolve, wipe, wipe2, flicker, flicker2, blink, blink2, transform, colorhot, colorhot2, flip, noise, maskblur, mattechoke, shadow) | T-core `every_implemented_effect_runs_with_defaults` (each id exists in the catalogue and runs with catalogue defaults), `color_and_matte_effects_do_the_expected_pixel_math`, `geometric_effects_move_pixels`, `new_effects_do_the_expected_pixel_math`, `mask_effects_and_parameters_work`, `session6_shader_port_effects_do_the_expected_pixel_math`, render tests | **65 of 315**. Remaining 250 are reported in `unimplemented_effects` (never silently ignored). Reference GLSL shaders for all 315 effects exist in `reference/am-docs/decompiled_apk/assets/effects/*.xml` and can be ported one by one; exact formulas for the 27 approximate effects are UNVERIFIED |
+| 44 | Effect execution in renderer | SEBAGIAN | **56 exact** (posterize, rgb-mixer, com.alightcreative.gradientmap, cartoon, lumastamper, lumakey2, lumakey3, stretch, stretch2, lensblur, lensblur2, zoomblur2, circularripple, circularripple2, pinchbulge, pinchbulge2, kaleidoscope, squeeze, spinblur — the last 19 ported line-by-line from their reference GLSL shaders in session 8; gaussianblur, boxblur, boxblur2, boxblur3, fastboxblur, brightcont, brightcont2, invert, exposure, mosaic, pixelate, sharpen, unsharpmask, noise3, vignette, coloradj, hueshift, threshold, fade, lumakey, chromakey, highlightshadow, wavewarp, swirl, zoomblur, channelmap, dblur, feather, glow, inner-glow, solidcolor, solidmatte, rgb-gamma, rgbsep, offset, replacecolor, spotcolor — the last 7 ported line-by-line from their reference GLSL shaders in session 6) + `lift` (special) + **27 approximate** (softglow, colortemperature, colortune, colorbalance, colortint, colorize, palettemap, mirror, tile, findedges, satvib, channelmaphsv, dissolve, wipe, wipe2, flicker, flicker2, blink, blink2, transform, colorhot, colorhot2, flip, noise, maskblur, mattechoke, shadow) | T-core `every_implemented_effect_runs_with_defaults` (each id exists in the catalogue and runs with catalogue defaults), `color_and_matte_effects_do_the_expected_pixel_math`, `geometric_effects_move_pixels`, `new_effects_do_the_expected_pixel_math`, `mask_effects_and_parameters_work`, `session6_shader_port_effects_do_the_expected_pixel_math`, `session8_shader_port_effects_do_the_expected_pixel_math` (19 new ports: pixel math, geometric remaps, impulse spreading), render tests | **84 of 315** (56 exact + 27 approximate + `lift`). Remaining 231 are reported in `unimplemented_effects` (never silently ignored). Reference GLSL shaders for all 315 effects exist in `reference/am-docs/decompiled_apk/assets/effects/*.xml` and can be ported one by one; exact formulas for the 27 approximate effects are UNVERIFIED |
 | 45 | Parameter metadata for all effects | JALAN | `catalog.rs` | T-core | Defaults/ranges/tags available to UI |
 | 46 | Shader (GLSL/wgpu) pipeline | BELUM | — | — | CPU renderer only |
 
@@ -115,7 +115,11 @@ compiled them into the APK, but nothing was run on a device. Session 5 adds pinc
 preview, timeline drag for keyframes and layer edges, parent picker, shape-parameter
 sliders (from the new `shapeParams` summary JSON), `setParent`/`moveKeyframe` view-model
 calls and real TTF fonts in engine text; these are compiled by CI only and are still
-**BELUM DITES**.
+**BELUM DITES**. Session 8 rewrites the dashboard, editor, timeline, panels, add popup,
+blend grid and export dialog from the decoded reference resources (colours, dimens,
+strings) and adds hide/title/text/fill/sequence-export actions; the app is built
+locally as a release-signed APK (`gradle :app:assembleRelease`) and by CI, but is still
+never installed or run on a device, so all rows 53–62 and 49 stay **BELUM DITES**.
 
 | # | Feature | Status | Implementation | Evidence | Notes |
 |---|---------|--------|----------------|----------|-------|
@@ -135,25 +139,25 @@ calls and real TTF fonts in engine text; these are compiled by CI only and are s
 | # | Feature | Status | Evidence | Notes |
 |---|---------|--------|----------|-------|
 | 63 | Reference UI layout analysis | SEBAGIAN | `UI_REFERENCE.md` | Session 7 (2026-12-29): original XAPK 5.0.273.1028433 decoded with apktool 2.11.1 on Temurin JDK 17 → 467 layout files (443 in `res/layout`), 3,326 strings, 1,224 dimens; main screens, ids, dp sizes, colours, 25 editor fragments and export strings recorded in `UI_REFERENCE.md`. Remaining gap: no screenshots/runtime states/transition timings; Compose home content not visible in XML |
-| 64 | UI matching reference layout/spacing/animation | BELUM | — | Needs reference APK + device testing |
+| 64 | UI matching reference layout/spacing/animation | SEBAGIAN | Session 8 rewrote `DashboardScreen.kt`, `EditorScreen.kt`, `MainActivity.kt` (theme) and `strings.xml` from the decoded reference resources: colours A10 `#191B27`, A9 `#202332`, A11 `#141620`, A3 `#242636`, Y1 `#00FFA8`, E1 `#29E59C`; editor navBar 42dp + 40dp back, action bar 42dp (Undo/Redo/Play/Add/Close), play bar 46dp with 2dp meter, timeline 280dp with 70dp header, 42dp ruler (frame 5dp / half-second 12dp / second 18dp ticks), 28dp rows at 100dp/s, 1.5dp playhead, 30dp trim grips, panel 200dp with 10 tabs, add button 73dp, add popup 251dp with 48dp shape cells; dashboard rows 80dp with 64dp engine-rendered thumbs (5dp radius), 16sp/13sp text; blend cells 60x80dp for all 29 modes; export dialog with reference strings (Video, GIF, PNG/JPEG Sequence, XML Embedded, Current Frame PNG). Compiled into the release-signed v0.4.0 APK (local `gradle :app:assembleRelease` exit 0; CI run 52582188584) | Not visually verified (no device/emulator in this VM, no `/dev/kvm`); no screenshots, transition timings or runtime states; several reference fragments (border/shadow, camera, drawings, 3D/perspective) are not built yet; pixel parity NOT claimed |
 
 ## Build / release
 
 | # | Feature | Status | Evidence | Notes |
 |---|---------|--------|----------|-------|
 | 65 | CI workflow (Rust tests, cargo-ndk, Gradle, apksigner, sha256, artifact, release) | JALAN | `.github/workflows/android.yml` | Run 52308507366 (push 54eac85) success: job `Rust engine tests` ok, job `Build and sign APK` ok; run 52309414449 (tag v0.1.0) success and published Release v0.1.0; run 52332179005 (push a84e01a, session 4 engine+Kotlin changes) success: jobs 161853807436 and 161854093589 both ok | First run 52308006019 failed at cargo-ndk (`could not find Cargo.toml` at repo root) → fixed with `working-directory: engine`; see TEST_REPORT.md §7–§8 |
-| 66 | APK build + signing + Release | SEBAGIAN | CI build-apk job; Release `v0.3.1` (session 6), `v0.3.0`, `v0.2.0`, `v0.1.0` | v0.3.1 (commit 55fa12a, runs 52357129957/52357134536 success): https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.3.1 — `app-debug.apk` 15,773,924 B, SHA-256 `c5f47580b713f494876015f69af943fb241fe663cbdd3477d093374315fa6658` (matches `apk.sha256`), `apksigner` Verifies, v2 true, cert CN=Android Debug; 3 ABIs (arm64-v8a, armeabi-v7a, x86_64), all `.so` data offsets 16 KB aligned. v0.3.0 / v0.2.0 / v0.1.0 evidence in TEST_REPORT.md §8–§10 | Signed with the debug key because release keystore secrets (`RUSONE_KEYSTORE_BASE64`, `RUSONE_KEYSTORE_PASSWORD`, `RUSONE_KEY_ALIAS`, `RUSONE_KEY_PASSWORD`) are not configured. APK not installed/launched on any device yet |
+| 66 | APK build + signing + Release | SEBAGIAN | CI build-apk job; Release `v0.4.0` (session 8, release-signed), `v0.3.1` (session 6), `v0.3.0`, `v0.2.0`, `v0.1.0` | v0.3.1 (commit 55fa12a, runs 52357129957/52357134536 success): https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.3.1 — `app-debug.apk` 15,773,924 B, SHA-256 `c5f47580b713f494876015f69af943fb241fe663cbdd3477d093374315fa6658` (matches `apk.sha256`), `apksigner` Verifies, v2 true, cert CN=Android Debug; 3 ABIs (arm64-v8a, armeabi-v7a, x86_64), all `.so` data offsets 16 KB aligned. v0.3.0 / v0.2.0 / v0.1.0 evidence in TEST_REPORT.md §8–§10 | Session 8: release keystore secrets (`RUSONE_KEYSTORE_BASE64`, `RUSONE_KEYSTORE_PASSWORD`, `RUSONE_KEY_ALIAS`, `RUSONE_KEY_PASSWORD`) are set on the repo. Local `gradle :app:assembleRelease` (JDK 17, SDK 36, NDK r28c) exit 0 → 13,599,155 B, SHA-256 `c7b931cc…` (local build). CI run 52582188584 (main, 04c2f89) success; tag run 52583225941 success → Release https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.4.0 : `app-release.apk` 13,582,323 B, SHA-256 `5852be6a4a2b946c210234d9bcda55bd1e66fb4d4837f686dbbc93707dcfc45f` (= `apk.sha256`), `apksigner` Verifies, v2 true, cert CN=RustOne, OU=Dev, O=RustOne, L=ID, ST=ID, C=ID (cert SHA-256 `018d1f88…`), 3 ABIs (arm64-v8a, armeabi-v7a, x86_64) all `.so` 16 KB aligned (`zipalign -c -P 16` OK). APK not installed/launched on any device yet |
 
 ## Counter
 
 Total tracked rows: 66.
-- **JALAN: 37** — rows 1, 2, 3, 4, 5, 6, 7, 9, 15, 16, 17, 18, 19, 20, 21, 22, 24, 26, 27, 28, 29, 30, 31, 35, 36, 37, 38, 39, 40, 41, 42, 43, 45, 47, 48, 50, 65
-- **SEBAGIAN: 13** — rows 10, 11, 12, 13, 14, 23, 25, 32, 33, 34, 44, 63, 66
+- **JALAN: 38** — rows 1, 2, 3, 4, 5, 6, 7, 9, 15, 16, 17, 18, 19, 20, 21, 22, 24, 26, 27, 28, 29, 30, 31, 35, 36, 37, 38, 39, 40, 41, 42, 43, 45, 47, 48, 50, 65, 66
+- **SEBAGIAN: 12** — rows 10, 11, 12, 13, 14, 23, 25, 32, 33, 34, 44, 63
 - **BELUM DITES: 11** — rows 49, 53–62 (MP4 export and Android UI/app rows: compiled into APK, never run on a device)
-- **BELUM: 4** — rows 46, 51, 52, 64
+- **BELUM: 3** — rows 46, 51, 52
 - **BLOCKED: 1** — row 8
 
-37 + 13 + 11 + 4 + 1 = 66. Progress: **37/66 = 56.1% JALAN** (engine-level features count
+38 + 12 + 11 + 3 + 1 = 66. Progress: **38/66 = 57.6% JALAN** (engine-level features count
 as JALAN only where a passing test or CLI run exists; Android UI rows are BELUM DITES
 until the app is actually run on a device). Session 2: GIF export row 50 moved BELUM →
 JALAN (engine). Session 3: row 65 moved BELUM DITES → JALAN (CI run 52308507366 success);
@@ -177,3 +181,9 @@ Session 7 (2026-12-29, docs + primary verification only): original XAPK 5.0.273.
 verified, 315/315 effects and 20/20 shapes confirmed against the primary APK, UI layout
 XML decoded for row 63 evidence; no status changed. Counter remains JALAN 37, SEBAGIAN
 13, BELUM DITES 11, BELUM 4, BLOCKED 1 → **37/66 = 56.1% JALAN**.
+Session 8 (2026-12-29): row 44 effects 65 → 84 of 315 (19 shader ports); row 64 UI
+parity BELUM → SEBAGIAN (editor/dashboard rewritten from primary resources, compiled
+and release-signed, not visually verified); row 66 APK build + signing + Release
+SEBAGIAN → JALAN (release-signed v0.4.0 APK verified with apksigner cert CN=RustOne,
+16 KB aligned, GitHub Release published; on-device run is tracked in rows 49/53–62).
+Counter: JALAN 38, SEBAGIAN 12, BELUM DITES 11, BELUM 3, BLOCKED 1 → **38/66 = 57.6% JALAN**.

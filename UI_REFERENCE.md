@@ -174,3 +174,25 @@ SHA-256 `91d409e4e5c2e4232f0274afecdcea32c8cce212523b446b16247260677e36d1` match
 `manifest.json`. Session 7 decoded the resources with apktool and recorded the
 measurements above. Screenshots and runtime behaviour still need a device/emulator
 run; pixel parity remains **UNVERIFIED**.
+
+## Session 8 implementation vs reference (compiled, not visually verified)
+
+Our Compose UI was rewritten in session 8 from the decoded primary resources.
+"Status" is **BELUM DITES / SEBAGIAN** for visual parity: it compiles into the
+release-signed v0.4.0 APK, but no device/emulator run or screenshot exists.
+
+| Area | Reference (primary) | RustOne Motion session 8 | Status |
+|---|---|---|---|
+| Colours | A10 `#ff191b27`, A11 `#ff141620`, A9 `#ff202332`, A3 `#ff242636`, A4 `#ff2b2f39`, A7 `#ff2c3046`, Y1 `#ff00ffa8`, E1 `#ff29e59c`, D2 `#ff979797`, I2 `#ff828a93` | same hex values in `EditorScreen.kt` / `DashboardScreen.kt` / `MainActivity.kt` theme | compiled; visual parity UNVERIFIED |
+| Editor nav bar | 42dp; back 40dp, title edit, time readout, 40dp actions | navBar 42dp: 40dp back, editable title, time readout, Rename | compiled |
+| Action bar | 42dp, equal-weight Undo / Redo / Play / Add / Close | action bar 42dp, 5 equal-weight buttons with those functions | compiled |
+| Select bar | 42dp, `Y1` `#ff00ffa8` | not shown (multi-select / group ops not built) | BELUM |
+| Preview | SurfaceView + 50dp view-mode column (pixel/grid/solo/camera) + zoom | preview area `A11`, pinch/pan zoom; view-mode column not built | SEBAGIAN |
+| Play bar | 46dp: undo, redo, prev frame, play, next frame, copy/paste, preview mode; 2dp level meter | play bar 46dp: undo, redo, prev frame, play/pause, next frame, Export; 2dp playback progress line | SEBAGIAN |
+| Timeline | 280dp; header 70dp; ruler top space 42dp; rows 28dp; 100dp/s; ticks frame 5dp / half-sec 12dp / sec 18dp; playhead 1.5dp; trim grips 30dp; row label 11sp | same dimensions and drawing; header column 70dp includes visibility toggle; tap row selects; drag ruler scrubs; drag keyframe marker moves keyframe; drag 30dp grip resizes; drag bar scrolls | SEBAGIAN (no thumbnail strip / audio thumbnails; no vertical scroll) |
+| Panel | 200dp (`edit_panel_height`) hosting 25 fragments | 200dp panel with 10 tabs: Elements, Transform, Color, Effects, Blending, Graph, Speed, Timing, Text, Shape | SEBAGIAN |
+| Blend cells | 60x80dp icon + 11sp name | 29 blend modes in 4-column grid, cells 70dp high, 34dp icon tile, 9sp name | SEBAGIAN |
+| Add button / popup | button 73dp (`add_button_radius` 28dp), popup 251dp, shape cell 48dp, tabs Shape / Media / Audio / Object / Templates | floating 73dp `+` button, 251dp popup, 20 shape cells 48dp (names from reference strings), Text and Null tabs; media/audio/templates tabs not built | SEBAGIAN |
+| Dashboard | project rows 80dp, thumb 64dp (5dp radius), title 16sp bold, details 13sp, divider 0.5dp G3, empty state strings | same row layout; thumbnail is a real first-frame render from the Rust engine; create/rename/duplicate/delete; empty state uses reference strings | SEBAGIAN (no Home/Ranking/Tutorial/Templates tabs) |
+| Export | strings: Video, GIF, PNG Sequence, JPEG Sequence, XML Embedded, Project Package, Current Frame PNG; resolution, frame rate, quality; progress dialog | export dialog with reference labels, resolution readout, fps + quality fields, MP4 / GIF / PNG sequence / JPEG sequence / XML embedded / current frame PNG wired to the engine (`exportProjectPackage` not built) | SEBAGIAN (MP4 never executed) |
+| Strings | `res/values/strings.xml` | non-brand labels copied with the same resource names into `app/src/main/res/values/strings.xml` | done (brand strings remain RustOne Motion) |

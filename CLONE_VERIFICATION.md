@@ -2,8 +2,8 @@
 
 Status: `JALAN` (works + tested with evidence), `SEBAGIAN`, `BELUM`, `BELUM DITES`,
 `BLOCKED`. Evidence references are the automated tests in TEST_REPORT.md
-(`cargo test --workspace --manifest-path engine/Cargo.toml`, 99 tests passing:
-57 core + 42 render; CI runs 52357129957/52357134536) or CLI runs. Android UI rows are
+(`cargo test --workspace --manifest-path engine/Cargo.toml`, 101 tests passing:
+58 core + 43 render; CI runs 52582188584/52583225941) or CLI runs. Android UI rows are
 `BELUM DITES` until CI builds and a device / emulator run exists. Reference column:
 since session 7 the original XAPK 5.0.273.1028433 is verified (`docs/REFERENCE_SOURCES.md`
 row 7): catalogues 315/315 effects, 20/20 shapes, 26 GLSL shaders, and UI layout XML
@@ -21,7 +21,7 @@ decoded with apktool 2.11.1 (`UI_REFERENCE.md`).
 | 6 | Transform | ✅ (defaults/attrs) | ✅ | ✅ code | ✅ | ✅ 5 tests | JALAN engine / UI BELUM DITES |
 | 7 | Masking | ✅ (clippingMask attr, mask blend ids, maskblur/mattechoke catalogue params) | ✅ clipping-mask layer + mask/clipping-mask/exclude alpha modes + `maskblur` / `mattechoke` / `showMask` / `maskToLayer` | code (BELUM DITES) | ✅ | ✅ render `clipping_mask_layer_clips_the_composite_below`, `mask_blend_modes_restrict_alpha_in_render`; effects `mask_effects_and_parameters_work` | SEBAGIAN (effect-mask formulas UNVERIFIED; animated mask vertices + mask UI BELUM) |
 | 8 | Blending | ✅ (29 ids + reference blend shaders) | ✅ ids + 26 formulas; soft-overlay / soft-light / vivid-light exact from reference shaders | ✅ code | ✅ | ✅ 7 tests incl. `soft_overlay_and_vivid_light_follow_reference_shaders` | SEBAGIAN (HSL-family modes differ from reference HSV/YUV shaders, UNVERIFIED) |
-| 9 | Effects | ✅ 315 in catalogue + GLSL shaders in assets | 65 of 315 render (37 exact + 27 approx + lift); last 7 ported from reference shaders | ✅ browser code | 65 implemented | ✅ tests (catalogue default run + pixel math + new-effects math + mask/glow/shadow + session-6 shader ports) | SEBAGIAN |
+| 9 | Effects | ✅ 315 in catalogue + GLSL shaders in assets | 84 of 315 render (56 exact + 27 approx + lift); last 19 ported from reference shaders (session 8) | ✅ browser code | 84 implemented | ✅ tests (catalogue default run + pixel math + new-effects math + mask/glow/shadow + session-6/8 shader ports) | SEBAGIAN |
 | 10 | Export MP4 | ✅ (vendor) | ✅ code `Mp4Exporter.kt` (MediaCodec H.264 + MediaMuxer) | code (Export MP4 button) | untested | ❌ never executed | BELUM DITES |
 | 11 | Export PNG | ✅ | ✅ engine | ✅ code | ✅ | ✅ PNG valid, CLI 3 files | JALAN engine / UI BELUM DITES |
 | 12 | Export GIF | ✅ | ✅ engine (GIF89a, 216 colours) | ✅ code (Export GIF button) | ✅ | ✅ 4 tests + Pillow decode of CLI output (20 frames, 100 ms, loop 0) | JALAN engine / UI BELUM DITES |
@@ -101,7 +101,7 @@ compared.
 | Gradle assembleRelease / assembleDebug | APK built | CI run 52308507366 job 161773097467 success (Gradle `assembleDebug`, because no release keystore secret was set); artifact 12,982,384 B | ✅ | JALAN (debug fallback) |
 | apksigner verify | valid signature | CI step output: `Verifies`, v2 scheme true, 1 signer CN=Android Debug; log in artifact `apksigner.log`; SHA-256 `889031526621303188e113125fd1c7a6b40183be532fe451effd0e6e66e87a62` matches recomputed hash | ✅ | JALAN (debug-signed, not release-signed) |
 | GitHub Release | APK published | https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.1.0 (run 52309414449 success) with `app-debug.apk` and `apk.sha256` | ✅ | JALAN (debug-signed APK) |
-| Release signing with project keystore | signed with release key | secrets `RUSONE_KEYSTORE_BASE64`, `RUSONE_KEYSTORE_PASSWORD`, `RUSONE_KEY_ALIAS`, `RUSONE_KEY_PASSWORD` not set → debug fallback used | ❌ | BLOCKED (secrets missing) |
+| Release signing with project keystore | signed with release key | session 8: keystore secrets `RUSONE_KEYSTORE_BASE64`, `RUSONE_KEYSTORE_PASSWORD`, `RUSONE_KEY_ALIAS`, `RUSONE_KEY_PASSWORD` set on the repo; Release v0.4.0 `app-release.apk` 13,582,323 B, SHA-256 `5852be6a4a2b946c210234d9bcda55bd1e66fb4d4837f686dbbc93707dcfc45f` (= `apk.sha256`), `apksigner` Verifies, v2 true, cert CN=RustOne, OU=Dev, O=RustOne, L=ID, ST=ID, C=ID (cert SHA-256 `018d1f8824b6dcacfd6674d89f93bfdf5e7bf7288eee0613241b24da9eda948c`); all 3 `.so` 16 KB aligned | ✅ | JALAN (release-signed; APK not run on device) |
 | Install + launch on device/emulator | opens to dashboard | not run (no emulator/adb here) | ❌ | BELUM DITES |
 | Instrumentation tests | pass | not written | ❌ | BELUM |
 | Session 4 build (masks/speed/graph/MP4 code) | APK built | run 52332179005 success (commit a84e01a), artifact `rusone-motion-apk` 10,170,886 B; Rust tests 89 in CI | ✅ | JALAN (compiles; features not run) |
@@ -126,3 +126,14 @@ compared.
 | [52357134536](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52357134536) | 55fa12a | tag v0.3.1 | success; Release v0.3.1 published (artifact 11,613,074 B, apksigner Verifies v2 true) |
 | [52357972403](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52357972403) | 4b7fb16 | push main | success (docs v0.3.1 release evidence; not recorded in the table until session 7) |
 | [52507796409](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52507796409) | 55000b0 | push main | success (session 7 docs: primary XAPK verification, UI decode, doc audit) |
+
+## Session 8 (2026-12-29) — release-signed v0.4.0, UI rebuild, 84/315 effects
+
+| Check | Expected | Actual | Verified | Status |
+|---|---|---|---|---|
+| Rust tests (local) | pass | `cargo test --workspace --manifest-path engine/Cargo.toml` → 58 core + 43 render = 101 passed, 0 failed (log `/tmp/logs/cargo-test-session8.log` during the session; CI rust log in run 52582188584) | ✅ | JALAN |
+| Local release build | APK built | `gradle :app:assembleRelease --no-daemon` (JDK 17, SDK 36, NDK r28c, keystore from /tmp env) → BUILD SUCCESSFUL, `app/build/outputs/apk/release/app-release.apk` 13,599,155 B | ✅ | JALAN |
+| CI main run | green | [52582188584](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52582188584) commit 04c2f89: `Rust engine tests` success, `Build and sign APK` success (release-signed) | ✅ | JALAN |
+| Release v0.4.0 | APK published | [run 52583225941](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52583225941) success; https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.4.0 : `app-release.apk` 13,582,323 B, SHA-256 `5852be6a4a2b946c210234d9bcda55bd1e66fb4d4837f686dbbc93707dcfc45f` (= asset `apk.sha256`); `apksigner` Verifies, v2 true, 1 signer CN=RustOne, OU=Dev, O=RustOne, L=ID, ST=ID, C=ID (cert SHA-256 `018d1f8824b6dcacfd6674d89f93bfdf5e7bf7288eee0613241b24da9eda948c`); `zipalign -c -P 16` OK for all 3 `librusone_jni.so`; 3 ABIs; versionCode 5 / versionName 0.4.0 | ✅ | JALAN (release-signed; not installed on a device) |
+| UI from reference resources | compiled | `EditorScreen.kt` / `DashboardScreen.kt` / `MainActivity.kt` / `strings.xml` rewritten from decoded resources; no device run → visual parity unverified | ✅ compile only | SEBAGIAN |
+| Effects | 84/315 | 19 new reference-shader ports, test `session8_shader_port_effects_do_the_expected_pixel_math` | ✅ | SEBAGIAN |
