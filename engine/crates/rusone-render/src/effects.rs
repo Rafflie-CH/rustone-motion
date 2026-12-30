@@ -312,10 +312,26 @@ pub fn apply(
     local_t: f32,
     dur_ms: f32,
 ) -> Outcome {
+    apply_with_comp(id, params, layer, None, out_w, time_ms, local_t, dur_ms)
+}
+
+/// Same as [`apply`] but also receives the composite already painted below this layer.
+/// The 24 `com.alightcreative.blend.*` effects read it as their `comp` texture, exactly
+/// like the reference shaders (`texture2DCv(comp.texture, acScreenNorm)`).
+pub fn apply_with_comp(
+    id: &str,
+    params: &[(String, Value)],
+    layer: &mut Layer,
+    comp: Option<&Layer>,
+    out_w: u32,
+    time_ms: f32,
+    local_t: f32,
+    dur_ms: f32,
+) -> Outcome {
     let show_mask = pb(params, "showMask", false);
     let mask_to_layer = param(params, "maskToLayer").map(|v| v.as_bool());
     let orig_alpha: Vec<f32> = layer.px.iter().map(|p| p[3]).collect();
-    let outcome = apply_inner(id, params, layer, out_w, time_ms, local_t, dur_ms);
+    let outcome = apply_inner(id, params, layer, comp, out_w, time_ms, local_t, dur_ms);
     if outcome == Outcome::Unimplemented {
         return outcome;
     }
@@ -337,6 +353,7 @@ fn apply_inner(
     id: &str,
     params: &[(String, Value)],
     layer: &mut Layer,
+    comp: Option<&Layer>,
     out_w: u32,
     time_ms: f32,
     local_t: f32,
@@ -1907,7 +1924,217 @@ fn apply_inner(
             layer.px = out;
             Outcome::Applied
         }
+        // The 24 blend effects (com.alightcreative.blend.*): EXACT ports of the reference
+        // GLSL in assets/effects/blend-*.xml. `top` is the layer pixel, `bot` is the
+        // composite below multiplied by the layer alpha; output alpha is the layer alpha.
+        "colorburn" | "colordodge" | "colormultiply" | "color" | "darken" | "darkercolor" | "diff"
+        | "divide" | "exclusion" | "hardlight" | "hue" | "lighten" | "lightercolor" | "linearburn"
+        | "lineardodge" | "linearlight" | "luminance" | "overlay" | "pinlight" | "saturation"
+        | "softlight" | "softoverlay" | "subtract" | "vividlight" => {
+            blend_effect(short, layer, comp);
+            Outcome::Applied
+        }
         _ => Outcome::Unimplemented,
+    }
+}
+
+/// YUV matrices copied literally from the reference blend-color / blend-luminance shaders.
+fn ref_rgb_to_yuv(rgb: [f32; 3]) -> [f32; 3] {
+    [
+        0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2],
+        -0.14713 * rgb[0] - 0.28886 * rgb[1] + 0.436 * rgb[2],
+        0.615 * rgb[0] - 0.51499 * rgb[1] - 0.10001 * rgb[2],
+    ]
+}
+
+fn ref_yuv_to_rgb(yuv: [f32; 3]) -> [f32; 3] {
+    let (y, u, v) = (yuv[0], yuv[1], yuv[2]);
+    [y + 1.13983 * v, y - 0.39465 * u - 0.58060 * v, y + 2.03211 * u]
+}
+
+/// GLSL rgb2hsv / hsv2rgb copied literally from the reference blend-hue / blend-saturation shaders.
+fn gl_rgb2hsv(c: [f32; 3]) -> [f32; 3] {
+    // K = vec4(0.0, -1/3, 2/3, -1.0);  step(e, x) = 1 when x >= e.
+    let mix = |a: f32, b: f32, t: f32| a * (1.0 - t) + b * t;
+    let sw = if c[1] >= c[2] { 1.0 } else { 0.0 }; // step(c.b, c.g)
+    // p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), sw)
+    let p0 = mix(c[2], c[1], sw);
+    let p1 = mix(c[1], c[2], sw);
+    let p2 = mix(-1.0, 0.0, sw);
+    let p3 = mix(2.0 / 3.0, -1.0 / 3.0, sw);
+    let sw2 = if c[0] >= p0 { 1.0 } else { 0.0 }; // step(p.x, c.r)
+    // q = mix(vec4(p.x, p.y, p.w, c.r), vec4(c.r, p.y, p.z, p.x), sw2)
+    let q0 = mix(p0, c[0], sw2);
+    let q1 = p1;
+    let q2 = mix(p3, p2, sw2);
+    let q3 = mix(c[0], p0, sw2);
+    let d = q0 - q3.min(q1);
+    let e = 1.0e-10;
+    [(q2 + (q3 - q1) / (6.0 * d + e)).abs(), d / (q0 + e), q0]
+}
+
+fn gl_hsv2rgb(c: [f32; 3]) -> [f32; 3] {
+    let k = [1.0f32, 2.0 / 3.0, 1.0 / 3.0, 3.0];
+    let fract = |v: f32| v - v.floor();
+    let mut p = [0.0f32; 3];
+    for i in 0..3 {
+        p[i] = (fract(c[0] + k[i]) * 6.0 - k[3]).abs();
+    }
+    let mix = |a: f32, b: f32, t: f32| a * (1.0 - t) + b * t;
+    let mut rgb = [0.0f32; 3];
+    for i in 0..3 {
+        rgb[i] = c[2] * mix(k[0], (p[i] - k[0]).clamp(0.0, 1.0), c[1]);
+    }
+    rgb
+}
+
+fn blend_effect(short: &str, layer: &mut Layer, comp: Option<&Layer>) {
+    let mix = |a: f32, b: f32, t: f32| a * (1.0 - t) + b * t;
+    let step05 = |x: f32| if x >= 0.5 { 1.0 } else { 0.0 }; // smoothstep(0.5, 0.5, x)
+    for i in 0..layer.px.len() {
+        let t = layer.px[i];
+        let c = comp
+            .and_then(|cm| cm.px.get(i).copied())
+            .unwrap_or([0.0, 0.0, 0.0, 0.0]);
+        let top = [t[0], t[1], t[2]];
+        let bot = [c[0] * t[3], c[1] * t[3], c[2] * t[3]];
+        let mut out = [0.0f32; 3];
+        match short {
+            "colorburn" => {
+                for k in 0..3 {
+                    out[k] = 1.0 - (1.0 - bot[k]) / top[k].max(1e-6);
+                }
+            }
+            "colordodge" => {
+                for k in 0..3 {
+                    out[k] = bot[k] / (1.0 - top[k]).max(1e-6);
+                }
+            }
+            "colormultiply" => {
+                for k in 0..3 {
+                    out[k] = top[k] * ((1.0 - c[3]) + c[k] * c[3]);
+                }
+                layer.px[i] = [out[0], out[1], out[2], t[3]].map(|v| v.clamp(0.0, 1.0));
+                continue;
+            }
+            "color" => {
+                let ty = ref_rgb_to_yuv(top);
+                let by = ref_rgb_to_yuv(bot);
+                out = ref_yuv_to_rgb([by[0], ty[1], ty[2]]);
+            }
+            "darken" => {
+                for k in 0..3 {
+                    out[k] = top[k].min(bot[k]);
+                }
+            }
+            "darkercolor" | "lightercolor" => {
+                let lum = |v: [f32; 3]| {
+                    let w = [0.2126 * v[0], 0.7152 * v[1], 0.0722 * v[2]];
+                    (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt()
+                };
+                let take_top = if short == "darkercolor" { lum(top) <= lum(bot) } else { lum(top) > lum(bot) };
+                out = if take_top { top } else { bot };
+            }
+            "diff" => {
+                for k in 0..3 {
+                    out[k] = (bot[k] - top[k]).abs();
+                }
+            }
+            "divide" => {
+                for k in 0..3 {
+                    out[k] = bot[k] / top[k].max(1e-6);
+                }
+            }
+            "exclusion" => {
+                for k in 0..3 {
+                    out[k] = 0.5 - 2.0 * (bot[k] - 0.5) * (top[k] - 0.5);
+                }
+            }
+            "hardlight" => {
+                for k in 0..3 {
+                    let tt = step05(top[k]);
+                    out[k] = mix(1.0 - (1.0 - bot[k]) * (1.0 - 2.0 * (top[k] - 0.5)), bot[k] * (2.0 * top[k]), tt);
+                }
+            }
+            "hue" => {
+                let th = gl_rgb2hsv(top);
+                let bh = gl_rgb2hsv(bot);
+                out = gl_hsv2rgb([th[0], bh[1], bh[2]]);
+            }
+            "saturation" => {
+                let th = gl_rgb2hsv(top);
+                let bh = gl_rgb2hsv(bot);
+                out = gl_hsv2rgb([bh[0], th[1], bh[2]]);
+            }
+            "lighten" => {
+                for k in 0..3 {
+                    out[k] = top[k].max(bot[k]);
+                }
+            }
+            "linearburn" => {
+                for k in 0..3 {
+                    out[k] = top[k] + bot[k] - 1.0;
+                }
+            }
+            "lineardodge" => {
+                for k in 0..3 {
+                    out[k] = bot[k] + top[k];
+                }
+            }
+            "linearlight" => {
+                for k in 0..3 {
+                    let tt = step05(top[k]);
+                    out[k] = mix(bot[k] + 2.0 * top[k] - 1.0, bot[k] + 2.0 * (top[k] - 0.5), tt);
+                }
+            }
+            "luminance" => {
+                let ty = ref_rgb_to_yuv(top);
+                let by = ref_rgb_to_yuv(bot);
+                out = ref_yuv_to_rgb([ty[0], by[1], by[2]]);
+            }
+            "overlay" => {
+                for k in 0..3 {
+                    let tt = step05(bot[k]);
+                    out[k] = mix((2.0 * bot[k]) * top[k], 1.0 - (1.0 - 2.0 * (bot[k] - 0.5)) * (1.0 - top[k]), tt);
+                }
+            }
+            "pinlight" => {
+                for k in 0..3 {
+                    let tt = step05(top[k]);
+                    out[k] = mix(bot[k].min(2.0 * top[k]), bot[k].max(2.0 * (top[k] - 0.5)), tt);
+                }
+            }
+            "softlight" => {
+                for k in 0..3 {
+                    let tt = step05(top[k]);
+                    out[k] = mix(bot[k] * (top[k] + 0.5), 1.0 - (1.0 - bot[k]) * (1.0 - (top[k] - 0.5)), tt);
+                }
+            }
+            "softoverlay" => {
+                for k in 0..3 {
+                    let tt = step05(bot[k]);
+                    out[k] = mix(bot[k] * (top[k] + 0.5), 1.0 - (1.0 - bot[k]) * (1.0 - (top[k] - 0.5)), tt);
+                }
+            }
+            "subtract" => {
+                for k in 0..3 {
+                    out[k] = bot[k] - top[k];
+                }
+            }
+            "vividlight" => {
+                for k in 0..3 {
+                    let tt = step05(top[k]);
+                    out[k] = mix(bot[k] * (1.0 - 2.0 * top[k]), 1.0 - (1.0 - bot[k]) * (2.0 * (top[k] - 0.5)), tt);
+                }
+            }
+            _ => {}
+        }
+        layer.px[i] = [
+            out[0].clamp(0.0, 1.0),
+            out[1].clamp(0.0, 1.0),
+            out[2].clamp(0.0, 1.0),
+            t[3].clamp(0.0, 1.0),
+        ];
     }
 }
 
@@ -2007,6 +2234,19 @@ mod tests {
             "posterize", "rgb-mixer", "com.alightcreative.gradientmap", "cartoon", "lumastamper", "lumakey2", "lumakey3",
             "stretch", "stretch2", "lensblur", "lensblur2", "zoomblur2", "circularripple",
             "circularripple2", "pinchbulge", "pinchbulge2", "kaleidoscope", "squeeze", "spinblur",
+            // Session 9: the 24 com.alightcreative.blend.* effects (need the composite below).
+            "com.alightcreative.blend.colorburn", "com.alightcreative.blend.colordodge",
+            "com.alightcreative.blend.colormultiply", "com.alightcreative.blend.color",
+            "com.alightcreative.blend.darken", "com.alightcreative.blend.darkercolor",
+            "com.alightcreative.blend.diff", "com.alightcreative.blend.divide",
+            "com.alightcreative.blend.exclusion", "com.alightcreative.blend.hardlight",
+            "com.alightcreative.blend.hue", "com.alightcreative.blend.lighten",
+            "com.alightcreative.blend.lightercolor", "com.alightcreative.blend.linearburn",
+            "com.alightcreative.blend.lineardodge", "com.alightcreative.blend.linearlight",
+            "com.alightcreative.blend.luminance", "com.alightcreative.blend.overlay",
+            "com.alightcreative.blend.pinlight", "com.alightcreative.blend.saturation",
+            "com.alightcreative.blend.softlight", "com.alightcreative.blend.softoverlay",
+            "com.alightcreative.blend.subtract", "com.alightcreative.blend.vividlight",
         ];
         for short in implemented {
             let id = if short.contains('.') {
@@ -2458,5 +2698,60 @@ mod tests {
             1000.0,
         );
         assert_eq!(out, Outcome::Approximate);
+    }
+
+    #[test]
+    fn session9_blend_effect_shaders_match_reference_math() {
+        let run = |short: &str, top: [f32; 4], comp_px: [f32; 4]| -> [f32; 4] {
+            let id = format!("com.alightcreative.blend.{short}");
+            let mut l = Layer::filled(2, 2, top);
+            let comp = Layer::filled(2, 2, comp_px);
+            let out = apply_with_comp(&id, &[], &mut l, Some(&comp), 1080, 0.0, 0.0, 1000.0);
+            assert_eq!(out, Outcome::Applied, "{short}");
+            l.px[0]
+        };
+        let close = |a: [f32; 4], b: [f32; 4], what: &str| {
+            for k in 0..4 {
+                assert!((a[k] - b[k]).abs() < 2e-3, "{what}: got {a:?}, want {b:?}");
+            }
+        };
+        // top = 0.5, comp = (0.75, 0.25, 0.5): smoothstep(0.5,0.5,x) is step at 0.5.
+        let top = [0.5, 0.5, 0.5, 1.0];
+        let comp = [0.75, 0.25, 0.5, 1.0];
+        close(run("overlay", top, comp), [0.75, 0.25, 0.5, 1.0], "overlay");
+        close(run("hardlight", top, comp), [0.75, 0.25, 0.5, 1.0], "hardlight");
+        close(run("softlight", top, comp), [0.75, 0.25, 0.5, 1.0], "softlight");
+        close(run("lighten", top, comp), [0.75, 0.5, 0.5, 1.0], "lighten");
+        close(run("darken", top, comp), [0.5, 0.25, 0.5, 1.0], "darken");
+        close(run("lineardodge", top, comp), [1.0, 0.75, 1.0, 1.0], "lineardodge");
+        close(run("subtract", top, comp), [0.25, 0.0, 0.0, 1.0], "subtract");
+        close(run("linearburn", top, comp), [0.25, 0.0, 0.0, 1.0], "linearburn");
+        close(run("diff", top, comp), [0.25, 0.25, 0.0, 1.0], "diff");
+        close(run("exclusion", top, comp), [0.5, 0.5, 0.5, 1.0], "exclusion");
+        // softoverlay: t = step(bot); t=1 -> 1-(1-bot)*(1-(0.5-0.5)) = bot; t=0 -> bot*(0.5+0.5) = bot.
+        close(run("softoverlay", top, comp), [0.75, 0.25, 0.5, 1.0], "softoverlay");
+        // vividlight: t=step(top)=1 -> 1-(1-bot)*(2*(0.5-0.5)) = 1.
+        close(run("vividlight", top, comp), [1.0, 1.0, 1.0, 1.0], "vividlight");
+        close(run("linearlight", top, comp), [0.75, 0.25, 0.5, 1.0], "linearlight");
+        close(run("pinlight", top, comp), [0.75, 0.25, 0.5, 1.0], "pinlight");
+        // bot is comp * layer alpha; layer alpha is kept.
+        close(run("lighten", [0.4, 0.4, 0.4, 0.5], [0.75, 0.9, 0.1, 1.0]), [0.4, 0.45, 0.4, 0.5], "lighten alpha");
+        // color multiply: top * ((1 - comp.a) + comp * comp.a)
+        close(run("colormultiply", [0.5, 0.5, 0.5, 1.0], [0.2, 0.6, 1.0, 0.5]), [0.3, 0.4, 0.5, 1.0], "colormultiply");
+        // darker/lighter color compare length(luminanceWeighting * colour).
+        close(run("darkercolor", [0.2, 0.4, 0.6, 1.0], [0.8, 0.6, 0.4, 1.0]), [0.2, 0.4, 0.6, 1.0], "darkercolor");
+        close(run("lightercolor", [0.2, 0.4, 0.6, 1.0], [0.8, 0.6, 0.4, 1.0]), [0.8, 0.6, 0.4, 1.0], "lightercolor");
+        // colour burn / dodge / divide on (0.25, 0.5, 0.75) against bot 0.5.
+        let r = run("colorburn", [0.25, 0.5, 0.75, 1.0], [0.5, 0.5, 0.5, 1.0]);
+        assert!((r[0] - 0.0).abs() < 1e-3 && (r[1] - 0.0).abs() < 1e-3 && (r[2] - 0.333).abs() < 1e-2, "colorburn {r:?}");
+        let r = run("colordodge", [0.25, 0.5, 0.75, 1.0], [0.5, 0.5, 0.5, 1.0]);
+        assert!((r[0] - 0.667).abs() < 1e-2 && (r[1] - 1.0).abs() < 1e-3 && (r[2] - 1.0).abs() < 1e-3, "colordodge {r:?}");
+        let r = run("divide", [0.25, 0.5, 0.75, 1.0], [0.5, 0.5, 0.5, 1.0]);
+        assert!((r[0] - 1.0).abs() < 1e-3 && (r[1] - 1.0).abs() < 1e-3 && (r[2] - 0.667).abs() < 1e-2, "divide {r:?}");
+        // YUV and HSV ports (values computed from the shader formulas).
+        close(run("color", [0.2, 0.4, 0.6, 1.0], [0.8, 0.6, 0.4, 1.0]), [0.474, 0.674, 0.874, 1.0], "color");
+        close(run("luminance", [0.2, 0.4, 0.6, 1.0], [0.8, 0.6, 0.4, 1.0]), [0.526, 0.326, 0.126, 1.0], "luminance");
+        close(run("hue", [0.8, 0.2, 0.2, 1.0], [0.3, 0.5, 0.9, 1.0]), [0.9, 0.3, 0.3, 1.0], "hue");
+        close(run("saturation", [0.8, 0.2, 0.2, 1.0], [0.3, 0.5, 0.9, 1.0]), [0.225, 0.45, 0.9, 1.0], "saturation");
     }
 }

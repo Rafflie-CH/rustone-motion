@@ -912,7 +912,7 @@ fn render_frame_impl(
 
         for fx in visible_effects.iter().skip(fx_iter_start) {
             let params = rusone_core::eval::eval_effect_params(fx, lt);
-            match effects::apply(&fx.id, &params, &mut layer, out_w, time_ms, lt, (el.end_time - el.start_time).max(1.0)) {
+            match effects::apply_with_comp(&fx.id, &params, &mut layer, Some(&canvas), out_w, time_ms, lt, (el.end_time - el.start_time).max(1.0)) {
                 Outcome::Applied => {}
                 Outcome::Approximate => {
                     if !report.approximate_effects.contains(&fx.id) {
