@@ -2,8 +2,8 @@
 
 Status: `JALAN` (works + tested with evidence), `SEBAGIAN`, `BELUM`, `BELUM DITES`,
 `BLOCKED`. Evidence references are the automated tests in TEST_REPORT.md
-(`cargo test --workspace --manifest-path engine/Cargo.toml`, 101 tests passing:
-58 core + 43 render; CI runs 52582188584/52583225941) or CLI runs. Android UI rows are
+(`cargo test --workspace --manifest-path engine/Cargo.toml`, 102 tests passing:
+58 core + 44 render; CI runs 52695996891/52696030820) or CLI runs. Android UI rows are
 `BELUM DITES` until CI builds and a device / emulator run exists. Reference column:
 since session 7 the original XAPK 5.0.273.1028433 is verified (`docs/REFERENCE_SOURCES.md`
 row 7): catalogues 315/315 effects, 20/20 shapes, 26 GLSL shaders, and UI layout XML
@@ -21,7 +21,7 @@ decoded with apktool 2.11.1 (`UI_REFERENCE.md`).
 | 6 | Transform | ✅ (defaults/attrs) | ✅ | ✅ code | ✅ | ✅ 5 tests | JALAN engine / UI BELUM DITES |
 | 7 | Masking | ✅ (clippingMask attr, mask blend ids, maskblur/mattechoke catalogue params) | ✅ clipping-mask layer + mask/clipping-mask/exclude alpha modes + `maskblur` / `mattechoke` / `showMask` / `maskToLayer` | code (BELUM DITES) | ✅ | ✅ render `clipping_mask_layer_clips_the_composite_below`, `mask_blend_modes_restrict_alpha_in_render`; effects `mask_effects_and_parameters_work` | SEBAGIAN (effect-mask formulas UNVERIFIED; animated mask vertices + mask UI BELUM) |
 | 8 | Blending | ✅ (29 ids + reference blend shaders) | ✅ ids + 26 formulas; soft-overlay / soft-light / vivid-light exact from reference shaders | ✅ code | ✅ | ✅ 7 tests incl. `soft_overlay_and_vivid_light_follow_reference_shaders` | SEBAGIAN (HSL-family modes differ from reference HSV/YUV shaders, UNVERIFIED) |
-| 9 | Effects | ✅ 315 in catalogue + GLSL shaders in assets | 84 of 315 render (56 exact + 27 approx + lift); last 19 ported from reference shaders (session 8) | ✅ browser code | 84 implemented | ✅ tests (catalogue default run + pixel math + new-effects math + mask/glow/shadow + session-6/8 shader ports) | SEBAGIAN |
+| 9 | Effects | ✅ 315 in catalogue + GLSL shaders in assets | 108 of 315 render (80 exact + 27 approx + lift); session 9 added 24 blend.* shader ports | ✅ browser code | 108 implemented | ✅ tests (catalogue default run + pixel math + new-effects math + mask/glow/shadow + session-6/8 shader ports) | SEBAGIAN |
 | 10 | Export MP4 | ✅ (vendor) | ✅ code `Mp4Exporter.kt` (MediaCodec H.264 + MediaMuxer) | code (Export MP4 button) | untested | ❌ never executed | BELUM DITES |
 | 11 | Export PNG | ✅ | ✅ engine | ✅ code | ✅ | ✅ PNG valid, CLI 3 files | JALAN engine / UI BELUM DITES |
 | 12 | Export GIF | ✅ | ✅ engine (GIF89a, 216 colours) | ✅ code (Export GIF button) | ✅ | ✅ 4 tests + Pillow decode of CLI output (20 frames, 100 ms, loop 0) | JALAN engine / UI BELUM DITES |

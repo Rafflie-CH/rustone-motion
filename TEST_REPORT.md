@@ -623,3 +623,50 @@ CI / Release:
 NOT run: install/launch on device or emulator, instrumentation tests, MP4 export
 execution, screenshots. Rows 49, 53–62 remain BELUM DITES; row 64 SEBAGIAN (visual
 parity unverified).
+
+## 13. Session 9 (2026-12-30) — 24 blend effects, logo icon, v0.5.0
+
+Environment (tools live in /tmp, not committed): JDK 17, Gradle 8.11.1, apktool 2.11.1,
+Rust 1.101.0 with aarch64-linux-android/armv7-linux-androideabi/x86_64-linux-android,
+cargo-ndk 4.1.2, Android SDK platform-tools 37.0.3, platforms;android-36,
+build-tools;36.0.0, ndk;28.2.13676358 (`sdkmanager` exit 0). No `/dev/kvm` → no
+emulator. XAPK re-downloaded, `base.apk` SHA-256 `91d409e4…36d1` matches, decoded.
+
+```bash
+cargo test --workspace --manifest-path engine/Cargo.toml
+# rusone-core: 58 passed; 0 failed   (unchanged)
+# rusone-render: 44 passed; 0 failed  (+session9_blend_effect_shaders_match_reference_math)
+# total: 102 passed, 0 failed
+```
+
+The new test computes expected values from the reference shader formulas (YUV matrices,
+GLSL rgb2hsv/hsv2rgb, smoothstep(0.5,0.5,x) step) for 24 blend effects and checks the
+pixel output of `apply_with_comp`. First run failed once on `softoverlay`/`vividlight`
+expected values (my hand-computed numbers were wrong: t=step(bot) gives bot and t=1
+gives 1); expected values corrected from the formula, code unchanged, test passed.
+
+Local release build (throwaway local keystore, NOT the release key):
+
+```bash
+cd engine && cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../app/src/main/jniLibs build --release -p rusone-jni
+gradle :app:assembleRelease --no-daemon    # BUILD SUCCESSFUL in 2m 27s
+# app-release.apk 13,811,647 B, SHA-256 118e8cbd…44f1, Verifies, CN=RustOne Local Build
+# zipalign -c -P 16 OK for 3 ABIs; aapt: versionCode 6, versionName 0.5.0, sdk 26/36
+```
+
+First local build failed in `:app:mergeReleaseResources` because a stray file
+`res/drawable/rustone_logo.jpg?` (invalid name from a shell typo) existed; removed it,
+rebuilt green.
+
+CI / Release:
+
+- Run 52695996891 (main, 05b76a6): success. Run 52696030820 (tag v0.5.0): success.
+- Release https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.5.0 assets:
+  `app-release.apk` 13,811,199 B, `apk.sha256`. Downloaded and re-verified locally:
+  SHA-256 `7333327875b32ed5908567e3d49282b620ca86bb426f442df5c786f6b2408213` (= `apk.sha256`),
+  `apksigner` Verifies v2 true, cert CN=RustOne, OU=Dev, O=RustOne, L=ID, ST=ID, C=ID
+  (cert SHA-256 `018d1f8824b6dcacfd6674d89f93bfdf5e7bf7288eee0613241b24da9eda948c`),
+  `zipalign -c -P 16` OK (3 ABIs), version 0.5.0 (versionCode 6), label RustOne Motion.
+
+NOT run: install/launch on device or emulator, instrumentation tests, MP4 export,
+screenshots. 207 of 315 effects not implemented. FITUR counter unchanged: 38/66 JALAN.

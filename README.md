@@ -30,7 +30,7 @@ docs/                       Reference sources and notes
 ## Local checks
 
 ```bash
-# Rust engine tests (101 tests: 58 core + 43 render)
+# Rust engine tests (102 tests: 58 core + 44 render)
 cargo test --workspace --manifest-path engine/Cargo.toml
 
 # CLI end to end: inspect, round-trip and render the demo project
@@ -56,9 +56,11 @@ CI (`.github/workflows/android.yml`) does exactly this, verifies the APK signatu
 ## Download / repository
 
 - Repository: https://github.com/Rafflie-CH/rustone-motion (branch `main`)
-- Latest release **v0.4.0** (release-signed): https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.4.0
-  (`app-release.apk`, 13,582,323 B, SHA-256 `5852be6a4a2b946c210234d9bcda55bd1e66fb4d4837f686dbbc93707dcfc45f`,
+- Latest release **v0.5.0** (release-signed): https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.5.0
+  (`app-release.apk`, 13,811,199 B, SHA-256 `7333327875b32ed5908567e3d49282b620ca86bb426f442df5c786f6b2408213`,
   `apksigner` Verifies, v2 true, cert CN=RustOne; 3 ABIs, 16 KB aligned)
+- Release v0.4.0: https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.4.0
+  (`app-release.apk`, 13,582,323 B, SHA-256 `5852be6a4a2b946c210234d9bcda55bd1e66fb4d4837f686dbbc93707dcfc45f`)
 - Release v0.3.1: https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.3.1
   (`app-debug.apk`, 15,773,924 B, SHA-256 `c5f47580b713f494876015f69af943fb241fe663cbdd3477d093374315fa6658`,
   debug-signed)
@@ -70,24 +72,25 @@ CI (`.github/workflows/android.yml`) does exactly this, verifies the APK signatu
   (`app-debug.apk`, 12,982,384 B, SHA-256 `889031526621303188e113125fd1c7a6b40183be532fe451effd0e6e66e87a62`)
 - CI: `.github/workflows/android.yml` runs Rust tests, cargo-ndk, Gradle, `apksigner`,
   SHA-256, artifact upload and Release on `v*` tags. Latest green runs:
-  https://github.com/Rafflie-CH/rustone-motion/actions/runs/52582188584 (`main`,
-  commit 04c2f89) and https://github.com/Rafflie-CH/rustone-motion/actions/runs/52583225941
-  (`v0.4.0`); 101 Rust tests, release-signed APK built and released.
+  https://github.com/Rafflie-CH/rustone-motion/actions/runs/52695996891 (`main`,
+  commit 05b76a6) and https://github.com/Rafflie-CH/rustone-motion/actions/runs/52696030820
+  (`v0.5.0`); 102 Rust tests, release-signed APK built and released.
 
 ## Status in one paragraph
 
 The Rust core (XML scene format, keyframes, easing incl. cubic bezier, transforms,
 29 blend ids, 315-effect catalogue, 20-shape catalogue, editing operations) is
-implemented and covered by **101 passing tests** (58 core + 43 render). The software
+implemented and covered by **102 passing tests** (58 core + 44 render). The software
 renderer produces real PNG frames and animated GIFs for shape and text layers with
 opacity, blend modes, parenting, gradients, clipping-mask layers, speed-map retiming,
 real TrueType text (Lato / Archivo Black), nested scenes, 2D camera view, PNG media
-fill, decorations and **84 of 315 effects** (56 exact + 27 approximate + lift) — see
+fill, decorations and **108 of 315 effects** (80 exact + 27 approximate + lift; the 24
+reference `blend.*` effects read the composite below the layer) — see
 `examples/render_1000.png` and `examples/demo.gif`. The Android app (dashboard, editor,
 timeline, panels, effects browser, graph editor, blend grid, add popup, PNG/GIF/MP4/
 PNG+JPEG sequence/XML export, JNI bridge, project storage) was rewritten in session 8
 from the decoded reference resources (colours, dimens, strings) and is built as a
-**release-signed** APK (`v0.4.0`, keystore secrets `RUSONE_*` set on the repo) that
+**release-signed** APK (`v0.5.0`, RustOne logo mipmaps, keystore secrets `RUSONE_*` set on the repo) that
 passes `apksigner verify` (cert CN=RustOne) and `zipalign -c -P 16`. It has not been
 installed or run on a device yet (no emulator in the VM), so the UI rows and MP4 export
 stay BELUM DITES and visual parity is unverified. Still not implemented: GPU (wgpu)
@@ -95,5 +98,5 @@ rendering (row 46), video import (51), audio import/playback/export (52), 231 of
 effects, select bar/multi-select/group, 15 of the 25 reference fragments, and full UI
 parity (row 64 SEBAGIAN). The original Alight Motion XAPK 5.0.273.1028433 is verified as
 a primary reference (`docs/REFERENCE_SOURCES.md` row 7). Exact status:
-**38/66 JALAN = 57.6%** in
+**38/66 JALAN = 57.6%** and **108/315 effects** in
 [FITUR.md](FITUR.md). Nothing is claimed as done without evidence; see TEST_REPORT.md.

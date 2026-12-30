@@ -1,6 +1,51 @@
 # PROGRESS
 
-Last updated: 2026-12-29 (session 8). Read this file first in every session.
+Last updated: 2026-12-30 (session 9). Read this file first in every session.
+
+## Session 9 (2026-12-30) — 24 blend effects ported (108/315), RustOne logo icon, release-signed v0.5.0
+
+- **Tools re-installed in /tmp again (VM /tmp wiped):** Temurin JDK 17, Gradle 8.11.1,
+  apktool 2.11.1, Rust 1.101.0 + 3 Android targets, cargo-ndk 4.1.2, Android SDK
+  (cmdline-tools, platform-tools 37.0.3, platforms;android-36, build-tools;36.0.0,
+  ndk;28.2.13676358, `SDK_EXIT=0`). No `/dev/kvm` → still no emulator/device run.
+  Primary XAPK re-downloaded (`base.apk` SHA-256 `91d409e4…36d1` match) and decoded.
+- **Engine (cargo test --workspace → 58 core + 44 render = 102 passed, 0 failed):**
+  - `effects::apply_with_comp(id, params, layer, comp: Option<&Layer>, …)` receives the
+    composite already painted below the layer; `render_frame` passes `Some(&canvas)`.
+    Old `effects::apply` delegates with `None`.
+  - 24 `com.alightcreative.blend.*` effects ported line-by-line from
+    `reference/am-docs/decompiled_apk/assets/effects/blend-*.xml`: colorburn,
+    colordodge, colormultiply, color, darken, darkercolor, diff, divide, exclusion,
+    hardlight, hue, lighten, lightercolor, linearburn, lineardodge, linearlight,
+    luminance, overlay, pinlight, saturation, softlight, softoverlay, subtract,
+    vividlight. Reference YUV matrices, GLSL rgb2hsv/hsv2rgb and smoothstep(0.5,0.5,x)
+    step copied literally. Test `session9_blend_effect_shaders_match_reference_math`.
+  - Effects: **108/315** (80 exact + 27 approximate + lift). Remaining 207 = 139 with
+    a reference shader (some need screen/layer uniforms or host support) + 40
+    shaderless host-side effects + 28 others (ids whose reference XML differs /
+    internal helpers).
+- **App icon:** user logo `https://files.catbox.moe/plhbom.jpg` → 2560x2560, 880,447 B,
+  SHA-256 `5af5e9ca75be79250abddc75ec270edfc2df7745c88fe49c7277b7be3ca0345c`; converted
+  with JDK ImageIO to PNG mipmaps mdpi 48 / hdpi 72 / xhdpi 96 / xxhdpi 144 /
+  xxxhdpi 192 (`ic_launcher.png`, `ic_launcher_round.png` clipped to a circle); the
+  `mipmap-anydpi-v26` adaptive XMLs were removed.
+- **Version:** 0.5.0 (versionCode 6). Local `gradle :app:assembleRelease` BUILD
+  SUCCESSFUL (13,811,647 B, SHA-256 `118e8cbd…44f1`, signed with a throwaway local
+  keystore `CN=RustOne Local Build` — NOT the release key; 16 KB aligned; aapt:
+  versionCode 6, 0.5.0, sdk 26/36, 3 ABIs).
+- **CI / Release:** run 52695996891 (main, 05b76a6) success; tag run 52696030820
+  success. Release https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.5.0 :
+  `app-release.apk` 13,811,199 B, SHA-256
+  `7333327875b32ed5908567e3d49282b620ca86bb426f442df5c786f6b2408213` (= `apk.sha256`),
+  `apksigner` Verifies, v2 true, cert CN=RustOne, OU=Dev, O=RustOne, L=ID, ST=ID, C=ID,
+  cert SHA-256 `018d1f8824b6dcacfd6674d89f93bfdf5e7bf7288eee0613241b24da9eda948c`
+  (repo-secret keystore from session 8), 3 ABIs 16 KB aligned.
+- **FITUR counter unchanged:** JALAN 38, SEBAGIAN 13, BELUM DITES 11, BELUM 3,
+  BLOCKED 1 → **38/66 = 57.6% JALAN**; row 44 is still SEBAGIAN (108/315).
+- **Still open:** rows 49, 53–62 (no device run); wgpu GPU pipeline (46); video/audio
+  import (51, 52); release project package; select bar/multi-select/group; 15 of the 25
+  reference fragments; add-popup Media/Audio/Templates tabs; timeline thumbnails and
+  vertical scroll; 207 effects. Target of 66/66 JALAN and 315/315 is NOT reached.
 
 ## Session 8 (2026-12-29) — UI rebuilt from reference resources, 19 shader ports, release-signed v0.4.0
 

@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased — 2026-12-30 (session 9, 24 blend effects, logo icon, v0.5.0)
+
+### Added
+
+- The 24 `com.alightcreative.blend.*` effects (colorburn, colordodge, colormultiply,
+  color, darken, darkercolor, diff, divide, exclusion, hardlight, hue, lighten,
+  lightercolor, linearburn, lineardodge, linearlight, luminance, overlay, pinlight,
+  saturation, softlight, softoverlay, subtract, vividlight) ported line-by-line from
+  `reference/am-docs/decompiled_apk/assets/effects/blend-*.xml` → **108 of 315**.
+- `effects::apply_with_comp`: effect application receives the composite below the layer
+  as the `comp` texture; `render_frame` passes the canvas. `effects::apply` keeps the
+  old signature (no composite).
+- App icon: RustOne logo (user-supplied `rustone_logo.jpg`, 2560x2560) converted to
+  PNG mipmaps mdpi–xxxhdpi (`ic_launcher.png`, `ic_launcher_round.png`); adaptive-icon
+  XMLs removed.
+- Version 0.5.0 (versionCode 6).
+
+### Verified
+
+- Rust tests: 102 passed, 0 failed (58 core + 44 render), including
+  `session9_blend_effect_shaders_match_reference_math`.
+- Local `gradle :app:assembleRelease` BUILD SUCCESSFUL; local APK 13,811,647 B signed
+  with a throwaway local key (`CN=RustOne Local Build`), 16 KB aligned.
+- CI run 52695996891 (main, 05b76a6) success; tag run 52696030820 success.
+- Release v0.5.0: `app-release.apk` 13,811,199 B, SHA-256
+  `7333327875b32ed5908567e3d49282b620ca86bb426f442df5c786f6b2408213` (= `apk.sha256`),
+  `apksigner` Verifies v2 true cert CN=RustOne (cert SHA-256 `018d1f88…`), 3 ABIs,
+  16 KB aligned, versionCode 6 / 0.5.0.
+
+### Not done
+
+- 207 of 315 effects remain; app still never installed/run (rows 49, 53–62 BELUM
+  DITES); wgpu, video/audio import, select bar/multi-select/group, remaining reference
+  fragments, project package export. FITUR counter unchanged at 38/66 = 57.6% JALAN.
+
 ## Unreleased — 2026-12-29 (session 8, UI rebuild + 19 effects + release signing, v0.4.0)
 
 ### Added
