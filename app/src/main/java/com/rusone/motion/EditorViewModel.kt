@@ -2,6 +2,8 @@ package com.rusone.motion
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rusone.motion.engine.KeyframeInfo
@@ -21,6 +23,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 data class EditorUiState(
     val projectFile: File? = null,
@@ -37,6 +41,9 @@ data class EditorUiState(
     val redoDepth: Int = 0,
     val playing: Boolean = false,
     val busy: Boolean = false,
+    val multiSelect: Boolean = false,
+    val selectedIds: Set<Long> = emptySet(),
+    val layerThumbs: Map<Long, ByteArray> = emptyMap(),
 )
 
 /**
@@ -98,7 +105,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         val summary = s.summary ?: return null
         return try {
-            val bytes = RustEngine.renderPng(s.xml, s.timeMs, summary.exportWidth, summary.exportHeight)
+            val assets = loadAssets(s.xml)
+            val bytes = if (assets.isEmpty()) RustEngine.renderPng(s.xml, s.timeMs, summary.exportWidth, summary.exportHeight)
+            else RustEngine.renderPngWithAssets(s.xml, s.timeMs, summary.exportWidth, summary.exportHeight, assets)
             if (!dir.exists()) dir.mkdirs()
             val name = (summary.title.ifBlank { "export" }) + "_" + s.timeMs.toInt() + "ms.png"
             val out = File(dir, name.replace(Regex("[^A-Za-z0-9_.-]"), "_"))
@@ -115,7 +124,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         val summary = s.summary ?: return null
         return try {
-            val bytes = RustEngine.renderGif(s.xml, fps, summary.exportWidth, summary.exportHeight)
+            val assets = loadAssets(s.xml)
+            val bytes = if (assets.isEmpty()) RustEngine.renderGif(s.xml, fps, summary.exportWidth, summary.exportHeight)
+            else RustEngine.renderGifWithAssets(s.xml, fps, summary.exportWidth, summary.exportHeight, assets)
             if (!dir.exists()) dir.mkdirs()
             val name = (summary.title.ifBlank { "export" }) + ".gif"
             val out = File(dir, name.replace(Regex("[^A-Za-z0-9_.-]"), "_"))
@@ -146,8 +157,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     if (!dir.exists()) dir.mkdirs()
                     val name = (summary.title.ifBlank { "export" } + ".mp4").replace(Regex("[^A-Za-z0-9_.-]"), "_")
                     val out = File(dir, name)
+                    val assets = loadAssets(xml)
                     Mp4Exporter.encode(out, w, h, safeFps, count, bitrate, { i ->
-                        RustEngine.renderFrame(xml, i * 1000f / safeFps, w, h)
+                        if (assets.isEmpty()) RustEngine.renderFrame(xml, i * 1000f / safeFps, w, h)
+                        else RustEngine.renderFrameWithAssets(xml, i * 1000f / safeFps, w, h, assets)
                     })
                     out
                 }
@@ -175,6 +188,40 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+
+    /** Bundle the scene XML and every referenced media file into a zip project package. */
+    fun exportProjectPackage(dir: File): File? {
+        val s = _state.value
+        val summary = s.summary ?: return null
+        return try {
+            if (!dir.exists()) dir.mkdirs()
+            val base = summary.title.ifBlank { "export" }.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+            val out = File(dir, "${base}_package.zip")
+            var mediaCount = 0
+            ZipOutputStream(out.outputStream().buffered()).use { zip ->
+                zip.putNextEntry(ZipEntry("project.xml"))
+                zip.write(s.xml.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+                val refs = LinkedHashSet<String>()
+                Regex("<fillImage[^>]*value=\"([^\"]+)\"").findAll(s.xml).forEach { refs.add(it.groupValues[1]) }
+                Regex("<audio[^>]*src=\"([^\"]+)\"").findAll(s.xml).forEach { refs.add(it.groupValues[1]) }
+                for (ref in refs) {
+                    val f = resolveMedia(ref) ?: continue
+                    if (!f.isFile) continue
+                    zip.putNextEntry(ZipEntry("media/" + f.name))
+                    f.inputStream().use { it.copyTo(zip) }
+                    zip.closeEntry()
+                    mediaCount++
+                }
+            }
+            _state.value = s.copy(message = "Exported ${out.name} (project.xml + $mediaCount media, ${out.length()} bytes)", error = null)
+            out
+        } catch (e: Exception) {
+            _state.value = s.copy(error = "project package export failed: ${e.message}")
+            null
+        }
+    }
+
     /** Render every frame at [fps] to a numbered PNG or JPEG file (background thread). */
     fun exportSequence(dir: File, fps: Float, jpeg: Boolean, quality: Int = 90) {
         val s = _state.value
@@ -192,12 +239,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     if (!dir.exists()) dir.mkdirs()
                     val base = summary.title.ifBlank { "export" }.replace(Regex("[^A-Za-z0-9_.-]"), "_")
                     val ext = if (jpeg) "jpg" else "png"
+                    val assets = loadAssets(xml)
                     for (i in 0 until count) {
                         val t = i * 1000f / safeFps
                         val bytes = if (jpeg) {
-                            rgbaToJpeg(RustEngine.renderFrame(xml, t, w, h), w, h, quality)
+                            val rgba = if (assets.isEmpty()) RustEngine.renderFrame(xml, t, w, h)
+                            else RustEngine.renderFrameWithAssets(xml, t, w, h, assets)
+                            rgbaToJpeg(rgba, w, h, quality)
                         } else {
-                            RustEngine.renderPng(xml, t, w, h)
+                            if (assets.isEmpty()) RustEngine.renderPng(xml, t, w, h)
+                            else RustEngine.renderPngWithAssets(xml, t, w, h, assets)
                         }
                         File(dir, "${base}_${String.format("%04d", i)}.$ext").writeBytes(bytes)
                     }
@@ -299,6 +350,149 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun addText(content: String) = mutate(JSONObject().put("op", "addText").put("content", content))
 
     fun addNull() = mutate(JSONObject().put("op", "addNull"))
+
+    fun addImage(src: String, label: String? = null) {
+        val op = JSONObject().put("op", "addImage").put("src", src)
+        if (!label.isNullOrBlank()) op.put("label", label)
+        mutate(op)
+    }
+
+    fun addAudio(src: String, label: String? = null) {
+        val op = JSONObject().put("op", "addAudio").put("src", src)
+        if (!label.isNullOrBlank()) op.put("label", label)
+        mutate(op)
+    }
+
+    /** Fill tab: use an imported image as the layer fill (fillType media). */
+    fun setFillMedia(src: String) {
+        val id = _state.value.selectedId ?: return
+        mutate(JSONObject().put("op", "setFillMedia").put("id", id).put("src", src))
+    }
+
+    /** Templates tab: add a built-in animated template (title / lower_third / color_pop). */
+    fun applyTemplate(name: String) = mutate(JSONObject().put("op", "applyTemplate").put("name", name))
+
+    /** Copy a picked content uri into app storage and add it as an image or audio layer. */
+    fun importMedia(uri: Uri, kind: String) {
+        viewModelScope.launch {
+            try {
+                val app = getApplication<Application>()
+                val dir = File(app.filesDir, "media").apply { mkdirs() }
+                val mime = app.contentResolver.getType(uri) ?: ""
+                val ext = when {
+                    mime.contains("png") -> "png"
+                    mime.contains("jpeg") || mime.contains("jpg") -> "jpg"
+                    mime.contains("gif") -> "gif"
+                    mime.contains("webp") -> "webp"
+                    mime.contains("wav") -> "wav"
+                    mime.contains("mpeg") || mime.contains("mp3") -> "mp3"
+                    mime.contains("mp4") || mime.contains("m4a") -> "m4a"
+                    mime.contains("ogg") -> "ogg"
+                    else -> if (kind == "audio") "mp3" else "png"
+                }
+                val out = File(dir, "media_${System.currentTimeMillis()}.$ext")
+                val ok = withContext(Dispatchers.IO) {
+                    val input = app.contentResolver.openInputStream(uri) ?: return@withContext false
+                    input.use { i -> out.outputStream().use { o -> i.copyTo(o) } }
+                    true
+                }
+                if (!ok) throw RuntimeException("cannot open the picked file")
+                val rel = "media/${out.name}"
+                if (kind == "audio") addAudio(rel, out.nameWithoutExtension) else addImage(rel, out.nameWithoutExtension)
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(error = "import failed: ${e.message}")
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- multi-select (select bar)
+
+    fun enterMultiSelect(id: Long) {
+        val s = _state.value
+        _state.value = s.copy(multiSelect = true, selectedIds = setOf(id))
+    }
+
+    fun toggleMultiSelect(id: Long) {
+        val s = _state.value
+        val next = if (s.selectedIds.contains(id)) s.selectedIds - id else s.selectedIds + id
+        _state.value = s.copy(selectedIds = next, multiSelect = next.isNotEmpty())
+    }
+
+    fun selectAllLayers() {
+        val s = _state.value
+        val ids = s.summary?.layers?.map { it.id }?.toSet() ?: emptySet()
+        _state.value = s.copy(multiSelect = ids.isNotEmpty(), selectedIds = ids)
+    }
+
+    fun clearMultiSelect() {
+        _state.value = _state.value.copy(multiSelect = false, selectedIds = emptySet())
+    }
+
+    private fun commitBatch(newXml: String, selectedId: Long?, message: String) {
+        val s = _state.value
+        undoStack.addLast(s.xml)
+        while (undoStack.size > 40) undoStack.removeFirst()
+        redoStack.clear()
+        _state.value = s.copy(
+            xml = newXml, selectedId = selectedId, multiSelect = false, selectedIds = emptySet(),
+            dirty = true, error = null, message = message,
+            undoDepth = undoStack.size, redoDepth = 0,
+        )
+        refresh()
+    }
+
+    /** Select bar: group the selected layers into a new Null "Group N" layer. */
+    fun groupSelected() {
+        val s = _state.value
+        val ids = s.selectedIds
+        if (ids.isEmpty()) return
+        val arr = JSONArray()
+        ids.forEach { arr.put(it) }
+        try {
+            val newXml = RustEngine.applyEdits(s.xml, JSONObject().put("op", "group").put("ids", arr).toString())
+            commitBatch(newXml, ids.lastOrNull(), "Grouped ${ids.size} layers")
+        } catch (e: RuntimeException) {
+            _state.value = s.copy(error = e.message ?: "group failed")
+        }
+    }
+
+    /** Select bar: delete every layer in the multi-selection. */
+    fun deleteMultiSelected() {
+        val s = _state.value
+        val ids = s.selectedIds
+        if (ids.isEmpty()) return
+        try {
+            var xml = s.xml
+            for (id in ids) {
+                xml = RustEngine.applyEdits(xml, JSONObject().put("op", "delete").put("id", id).toString())
+            }
+            commitBatch(xml, null, "Deleted ${ids.size} layers")
+        } catch (e: RuntimeException) {
+            _state.value = s.copy(error = e.message ?: "delete failed")
+        }
+    }
+
+    /** Select bar: duplicate every layer in the multi-selection. */
+    fun duplicateMultiSelected() {
+        val s = _state.value
+        val ids = s.selectedIds
+        if (ids.isEmpty()) return
+        try {
+            var xml = s.xml
+            for (id in ids) {
+                xml = RustEngine.applyEdits(xml, JSONObject().put("op", "duplicate").put("id", id).toString())
+            }
+            commitBatch(xml, null, "Duplicated ${ids.size} layers")
+        } catch (e: RuntimeException) {
+            _state.value = s.copy(error = e.message ?: "duplicate failed")
+        }
+    }
+
+    /** Duplicate the single selected layer (keeps parent, fill, effects and keyframes). */
+    fun duplicateSelected() {
+        val id = _state.value.selectedId ?: return
+        mutate(JSONObject().put("op", "duplicate").put("id", id))
+    }
 
     fun deleteSelected() {
         val id = _state.value.selectedId ?: return
@@ -550,8 +744,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 _state.value = _state.value.copy(busy = true)
                 val summary = withContext(Dispatchers.Default) { RustEngine.summaryAt(s.xml, s.timeMs) }
                 val selected = _state.value.selectedId?.takeIf { id -> summary.layers.any { it.id == id } }
-                _state.value = _state.value.copy(summary = summary, selectedId = selected, busy = false)
-                if (render) renderPreview()
+                val validIds = summary.layers.map { it.id }.toSet()
+                val selIds = _state.value.selectedIds.filter { it in validIds }.toSet()
+                _state.value = _state.value.copy(
+                    summary = summary, selectedId = selected, busy = false,
+                    selectedIds = selIds, multiSelect = _state.value.multiSelect && selIds.isNotEmpty(),
+                )
+                if (render) {
+                    renderPreview()
+                    renderThumbs()
+                }
             } catch (e: RuntimeException) {
                 _state.value = _state.value.copy(error = e.message ?: "engine error", busy = false)
             }
@@ -565,7 +767,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val (png, report) = withContext(Dispatchers.Default) {
-                    val bytes = RustEngine.renderPng(s.xml, s.timeMs, w, h)
+                    val assets = loadAssets(s.xml)
+                    val bytes = if (assets.isEmpty()) RustEngine.renderPng(s.xml, s.timeMs, w, h)
+                    else RustEngine.renderPngWithAssets(s.xml, s.timeMs, w, h, assets)
                     val rep = RustEngine.renderReport(s.xml, s.timeMs, w, h)
                     Pair(bytes, rep)
                 }
@@ -574,5 +778,71 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 _state.value = _state.value.copy(error = e.message ?: "render error")
             }
         }
+    }
+
+    private var thumbJob: Job? = null
+
+    /** Timeline thumbnail strip: render every layer alone at its mid time (64px wide PNG). */
+    private fun renderThumbs() {
+        val s = _state.value
+        val summary = s.summary ?: return
+        val xml = s.xml
+        thumbJob?.cancel()
+        thumbJob = viewModelScope.launch {
+            try {
+                val tw = 64
+                val th = (64 * summary.height / summary.width.coerceAtLeast(1)).coerceIn(24, 128)
+                val thumbs = withContext(Dispatchers.Default) {
+                    val map = HashMap<Long, ByteArray>()
+                    for (l in summary.layers.reversed()) {
+                        val t = ((l.startTime + l.endTime) / 2f).coerceAtLeast(0f)
+                        runCatching { RustEngine.renderLayerPng(xml, l.id, t, tw, th) }.getOrNull()?.let { map[l.id] = it }
+                    }
+                    map
+                }
+                _state.value = _state.value.copy(layerThumbs = thumbs)
+            } catch (e: Exception) {
+                // thumbnails are a preview aid; a failure leaves the bars without thumbnails
+            }
+        }
+    }
+
+    /** Decode every media file referenced by the scene (`<fillImage value="..."/>`) into RGBA8 rasters. */
+    private fun loadAssets(xml: String): Map<String, RustEngine.AssetRaster> {
+        val out = HashMap<String, RustEngine.AssetRaster>()
+        val re = Regex("<fillImage[^>]*value=\"([^\"]+)\"")
+        for (m in re.findAll(xml)) {
+            val src = m.groupValues[1]
+            if (out.containsKey(src)) continue
+            val f = resolveMedia(src) ?: continue
+            val bmp = try { BitmapFactory.decodeFile(f.absolutePath) } catch (e: Exception) { null } ?: continue
+            val w = bmp.width
+            val h = bmp.height
+            if (w <= 0 || h <= 0 || w > 4096 || h > 4096) {
+                bmp.recycle()
+                continue
+            }
+            val pixels = IntArray(w * h)
+            bmp.getPixels(pixels, 0, w, 0, 0, w, h)
+            val bytes = ByteArray(w * h * 4)
+            for (i in pixels.indices) {
+                val p = pixels[i]
+                bytes[i * 4] = ((p shr 16) and 0xFF).toByte()
+                bytes[i * 4 + 1] = ((p shr 8) and 0xFF).toByte()
+                bytes[i * 4 + 2] = (p and 0xFF).toByte()
+                bytes[i * 4 + 3] = ((p ushr 24) and 0xFF).toByte()
+            }
+            bmp.recycle()
+            out[src] = RustEngine.AssetRaster(bytes, w, h)
+        }
+        return out
+    }
+
+    /** Resolve a media reference from the scene XML: relative to app files dir, or an absolute path. */
+    private fun resolveMedia(src: String): File? {
+        val direct = File(src)
+        if (direct.isAbsolute && direct.exists()) return direct
+        val f = File(getApplication<Application>().filesDir, src)
+        return if (f.exists()) f else null
     }
 }

@@ -670,3 +670,22 @@ CI / Release:
 
 NOT run: install/launch on device or emulator, instrumentation tests, MP4 export,
 screenshots. 207 of 315 effects not implemented. FITUR counter unchanged: 38/66 JALAN.
+
+## Session 10 (2026-12-30) — 132/315 effects, media/audio/group/templates, UI parity batch, v0.6.0
+
+Commands and results (all in `/workspace/chats/a85ba5529ebee6952b74f026`):
+
+| Check | Command | Result |
+|---|---|---|
+| Rust tests | `cargo test --workspace --manifest-path engine/Cargo.toml` | exit 0 — 60 core + 47 render = 107 passed, 0 failed (new: `session10_pattern_and_geometry_effects_match_reference_math`, `media_audio_group_and_duplicate_ops`, `apply_template_ops_build_animated_elements`, `render_png_with_assets_draws_imported_media`, `render_layer_png_renders_only_the_requested_layer`) |
+| Kotlin compile | `gradle :app:compileDebugKotlin --offline` (JDK 17, SDK 36) | exit 0 (first try failed: `R.string.object` — `object` is a Kotlin keyword and the resource does not exist in app strings; replaced with the literal "Object") |
+| Local release build | `bash /tmp/build_release.sh` (cargo ndk 3 ABIs + `gradle :app:assembleRelease --no-daemon`) | BUILD SUCCESSFUL, log `/tmp/session10_build.log`; `app-release.apk` 14,092,023 B, SHA-256 `7f0047b51c7109f89f180b320eb0e8c3a2e04ae8bc31245d4cb7f10dc20bb5c0`; apksigner Verifies (local keystore, CN=RustOne Local Build), `zipalign -c -P 16` OK for lib/arm64-v8a, lib/armeabi-v7a, lib/x86_64 `librusone_jni.so`; aapt: versionCode 7, versionName 0.6.0, minSdk 26, targetSdk 36, label RustOne Motion |
+
+Effects: **132 of 315** (103 exact + 28 approximate + `lift`). 183 remain (139 with a
+reference shader not yet ported, 40 shaderless host-side, plus aliases/helpers).
+
+NOT run: install/launch on device or emulator (no adb/device/`/dev/kvm`), any UI
+interaction, image/audio import through the picker, timeline thumbnails, select bar,
+templates, MP4 export, audio playback, instrumentation tests. UI rows 49, 53–62 stay
+BELUM DITES; row 64 stays SEBAGIAN; row 52 (audio) SEBAGIAN.
+FITUR counter: JALAN 38, SEBAGIAN 14, BELUM DITES 11, BELUM 2, BLOCKED 1 → 38/66.

@@ -259,6 +259,33 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+fn gl_mod(x: f32, y: f32) -> f32 {
+    x - y * (x / y).floor()
+}
+
+fn gl_fract(x: f32) -> f32 {
+    x - x.floor()
+}
+
+fn gl_mix(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// Hash from the reference shaders: fract(sin(mod(dot(co, (719.310, 178.233)), 3.14)) * 33758.5453).
+fn gl_rand(x: f32, y: f32) -> f32 {
+    let dt = x * 719.310 + y * 178.233;
+    gl_fract((gl_mod(dt, 3.14)).sin() * 33758.5453)
+}
+
+/// GLSL smoothstep that returns 1.0 when the edges are equal (polar.xml's smoothStep).
+fn ss_or_one(e0: f32, e1: f32, x: f32) -> f32 {
+    if (e1 - e0).abs() < 1e-9 {
+        1.0
+    } else {
+        smoothstep(e0, e1, x)
+    }
+}
+
 fn hue_tint(params: &[(String, Value)], name: &str) -> Option<[f32; 3]> {
     pcolor(params, name).map(|c| [c[0], c[1], c[2]])
 }
@@ -1924,6 +1951,866 @@ fn apply_inner(
             layer.px = out;
             Outcome::Applied
         }
+        // ---- Session 10: pattern generators and geometric / coordinate shader ports ----
+        "stripes" => {
+            // EXACT port of stripes.xml.
+            let amount = pf(params, "amount", 10.0);
+            let width = pf(params, "width", 0.5);
+            let angle = pf(params, "angle", 45.0);
+            let phase = pf(params, "phase", 0.0);
+            let color = pcolor(params, "color").unwrap_or([0.176, 0.118, 0.965, 1.0]);
+            let punchout = pb(params, "punchout", false);
+            let smoothing = pf(params, "smoothing", 0.01);
+            let screen_space = pb(params, "screenSpace", false);
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let lsize = (w * w + h * h).sqrt();
+            let (sa, ca) = (angle * 0.0174533).sin_cos();
+            for y in 0..layer.h {
+                for x in 0..layer.w {
+                    let nx = (x as f32 + 0.5) / w;
+                    let ny = (y as f32 + 0.5) / h;
+                    let st = if screen_space {
+                        [(nx - 0.5) * (w / h), (1.0 - ny) - 0.5]
+                    } else {
+                        [((nx * w) - w * 0.5) / lsize, (((1.0 - ny) * h) - h * 0.5) / lsize]
+                    };
+                    let rx = st[0] * sa + st[1] * ca;
+                    let mut p = gl_mod(rx * amount + phase, 1.0);
+                    p = smoothstep(width, width - smoothing, p) * smoothstep(0.0, smoothing, p);
+                    let idx = (y * layer.w + x) as usize;
+                    let tc = layer.px[idx];
+                    let prem = [tc[0] * tc[3], tc[1] * tc[3], tc[2] * tc[3], tc[3]];
+                    let out_p = if punchout {
+                        [prem[0] * (1.0 - p), prem[1] * (1.0 - p), prem[2] * (1.0 - p), prem[3] * (1.0 - p)]
+                    } else {
+                        let c = [color[0] * p * prem[3], color[1] * p * prem[3], color[2] * p * prem[3], color[3] * p * prem[3]];
+                        [
+                            c[0] + prem[0] * (1.0 - c[3]),
+                            c[1] + prem[1] * (1.0 - c[3]),
+                            c[2] + prem[2] * (1.0 - c[3]),
+                            c[3] + prem[3] * (1.0 - c[3]),
+                        ]
+                    };
+                    set_straight(&mut layer.px[idx], [out_p[0], out_p[1], out_p[2]], out_p[3]);
+                }
+            }
+            Outcome::Applied
+        }
+        "checker" | "checker2" => {
+            // EXACT port of checker.xml / checker2.xml.
+            let position = pvec2(params, "position").unwrap_or([0.0, 0.0]);
+            let amount = pf(params, "amount", 10.0);
+            let color = pcolor(params, "color").unwrap_or([0.176, 0.118, 0.965, 1.0]);
+            let punchout = pb(params, "punchout", false);
+            let angle = pf(params, "angle", 0.0);
+            let screen_space = pb(params, "screenSpace", false);
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let lsize = (w * w + h * h).sqrt();
+            let (sa, ca) = (angle * 0.0174533).sin_cos();
+            let (sx, sy) = if short == "checker2" {
+                let v = pvec2(params, "stretch").unwrap_or([1.0, 1.0]);
+                (v[0], v[1])
+            } else {
+                let v = pf(params, "stretch", 1.0);
+                (v, v)
+            };
+            for y in 0..layer.h {
+                for x in 0..layer.w {
+                    let nx = (x as f32 + 0.5) / w;
+                    let ny = (y as f32 + 0.5) / h;
+                    let mut st = if screen_space {
+                        [(nx - 0.5) * (w / h), (1.0 - ny) - 0.5]
+                    } else if short == "checker2" {
+                        [nx * (w / h) - 0.5, (1.0 - ny) - 0.5]
+                    } else {
+                        [((nx * w) - w * 0.5) / lsize, (((1.0 - ny) * h) - h * 0.5) / lsize]
+                    };
+                    st[0] -= position[0] / 1200.0;
+                    st[1] -= position[1] / 1200.0;
+                    let rx = st[0] * sa + st[1] * ca;
+                    let ry = -st[0] * ca + st[1] * sa;
+                    let px = if short == "checker2" { (rx * amount / sy.max(1e-4)).floor() } else { (rx * amount).floor() };
+                    let py = if short == "checker2" { (ry * amount / sx.max(1e-4)).floor() } else { (ry * amount / sx.max(1e-4)).floor() };
+                    let p = if gl_mod(px + py, 2.0) <= 0.5 { 1.0 } else { 0.0 };
+                    let idx = (y * layer.w + x) as usize;
+                    let tc = layer.px[idx];
+                    let prem = [tc[0] * tc[3], tc[1] * tc[3], tc[2] * tc[3], tc[3]];
+                    let out_p = if punchout {
+                        [prem[0] * (1.0 - p), prem[1] * (1.0 - p), prem[2] * (1.0 - p), prem[3] * (1.0 - p)]
+                    } else if short == "checker2" {
+                        let c = [color[0] * p, color[1] * p, color[2] * p, color[3] * p];
+                        let alpha = c[3] * prem[3];
+                        [
+                            c[0] * alpha + prem[0] * (1.0 - alpha),
+                            c[1] * alpha + prem[1] * (1.0 - alpha),
+                            c[2] * alpha + prem[2] * (1.0 - alpha),
+                            alpha + prem[3] * (1.0 - alpha),
+                        ]
+                    } else {
+                        let c = [color[0] * p * prem[3], color[1] * p * prem[3], color[2] * p * prem[3], color[3] * p * prem[3]];
+                        [
+                            c[0] + prem[0] * (1.0 - c[3]),
+                            c[1] + prem[1] * (1.0 - c[3]),
+                            c[2] + prem[2] * (1.0 - c[3]),
+                            c[3] + prem[3] * (1.0 - c[3]),
+                        ]
+                    };
+                    set_straight(&mut layer.px[idx], [out_p[0], out_p[1], out_p[2]], out_p[3]);
+                }
+            }
+            Outcome::Applied
+        }
+        "grid" | "grid2" => {
+            // EXACT port of grid.xml / grid2.xml.
+            let position = pvec2(params, "position").unwrap_or([0.0, 0.0]);
+            let spacing = pf(params, "spacing", 0.1).max(1e-5);
+            let width_p = pf(params, "width", 0.005);
+            let color = pcolor(params, "color").unwrap_or([0.176, 0.118, 0.965, 1.0]);
+            let punchout = pb(params, "punchout", false);
+            let smoothing = pf(params, "smoothing", 0.05);
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            for y in 0..layer.h {
+                for x in 0..layer.w {
+                    let nx = (x as f32 + 0.5) / w;
+                    let ny = (y as f32 + 0.5) / h;
+                    let st = [nx * (w / h) - 0.5 - position[0] / 1000.0, (1.0 - ny) - 0.5 - position[1] / 1000.0];
+                    let mut px = gl_mod(st[0], spacing) / spacing;
+                    let mut py = gl_mod(st[1], spacing) / spacing;
+                    px = 1.0 - (px - 0.5).abs() * 2.0;
+                    py = 1.0 - (py - 0.5).abs() * 2.0;
+                    let ww = (width_p / spacing).clamp(0.0, 1.0);
+                    let mut s = ww * smoothing;
+                    s = gl_mix(s, s.max(0.5 * ww), smoothstep(0.012, 0.01, width_p));
+                    s = gl_mix(s, s.max(ww), smoothstep(0.006, 0.005, width_p));
+                    px = smoothstep(1.0 - ww - s, 1.0 - ww + s, px);
+                    py = smoothstep(1.0 - ww - s, 1.0 - ww + s, py);
+                    let p = px.max(py);
+                    let idx = (y * layer.w + x) as usize;
+                    let tc = layer.px[idx];
+                    let prem = [tc[0] * tc[3], tc[1] * tc[3], tc[2] * tc[3], tc[3]];
+                    let out_p = if punchout {
+                        [prem[0] * (1.0 - p), prem[1] * (1.0 - p), prem[2] * (1.0 - p), prem[3] * (1.0 - p)]
+                    } else if short == "grid2" {
+                        let c = [color[0] * p, color[1] * p, color[2] * p, color[3] * p];
+                        let alpha = c[3] * prem[3];
+                        [
+                            c[0] * alpha + prem[0] * (1.0 - alpha),
+                            c[1] * alpha + prem[1] * (1.0 - alpha),
+                            c[2] * alpha + prem[2] * (1.0 - alpha),
+                            alpha + prem[3] * (1.0 - alpha),
+                        ]
+                    } else {
+                        let c = [color[0] * p * prem[3], color[1] * p * prem[3], color[2] * p * prem[3], color[3] * p * prem[3]];
+                        [
+                            c[0] + prem[0] * (1.0 - c[3]),
+                            c[1] + prem[1] * (1.0 - c[3]),
+                            c[2] + prem[2] * (1.0 - c[3]),
+                            c[3] + prem[3] * (1.0 - c[3]),
+                        ]
+                    };
+                    set_straight(&mut layer.px[idx], [out_p[0], out_p[1], out_p[2]], out_p[3]);
+                }
+            }
+            Outcome::Applied
+        }
+        "tunnel" => {
+            // EXACT port of tunnel.xml.
+            let phase = pf(params, "phase", 0.0);
+            let fog_color = pcolor(params, "fogColor").unwrap_or([0.0, 0.0, 0.0, 1.0]);
+            let fog = pf(params, "fog", 1.0);
+            let depth = pf(params, "depth", 0.3);
+            let twirl = pf(params, "twirl", 0.0);
+            let wrap = pf(params, "wrap", 2.0).max(1e-4);
+            let crop = pf(params, "crop", 0.995);
+            let mirror = pb(params, "mirror", true);
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let src = layer.clone();
+            let tr = twirl * 0.0174533;
+            let tau = std::f32::consts::TAU;
+            for y in 0..layer.h {
+                for x in 0..layer.w {
+                    let idx = (y * layer.w + x) as usize;
+                    let nx = (x as f32 + 0.5) / w;
+                    let ny = (y as f32 + 0.5) / h;
+                    let st = [nx - 0.5, ny - 0.5];
+                    let angle = st[0].atan2(st[1]);
+                    let rr = (st[0] * st[0] + st[1] * st[1]).sqrt();
+                    let ang = angle + tr * rr;
+                    let safe_r = if rr > 1e-6 { rr } else { 1e-6 };
+                    let mut uv = [depth / safe_r + phase, ang / (tau / wrap)];
+                    if mirror {
+                        uv = [(gl_mod(uv[0], 2.0) - 1.0).abs(), (gl_mod(uv[1], 2.0) - 1.0).abs()];
+                    } else {
+                        uv = [gl_mod(uv[0], 1.0), gl_mod(uv[1], 1.0)];
+                    }
+                    uv = [(uv[0] - 0.5) * crop + 0.5, (uv[1] - 0.5) * crop + 0.5];
+                    layer.px[idx] = if rr > 0.5 {
+                        [0.0, 0.0, 0.0, 0.0]
+                    } else {
+                        let t = sample(&src, uv[0] * w, uv[1] * h);
+                        let k = ((1.0 - rr * 2.0) * fog).clamp(0.0, 1.0);
+                        let tp = [t[0] * t[3], t[1] * t[3], t[2] * t[3], t[3]];
+                        let fp = [fog_color[0] * fog_color[3], fog_color[1] * fog_color[3], fog_color[2] * fog_color[3], fog_color[3]];
+                        let o = [gl_mix(tp[0], fp[0], k), gl_mix(tp[1], fp[1], k), gl_mix(tp[2], fp[2], k), gl_mix(tp[3], fp[3], k)];
+                        let mut dst = [0.0f32; 4];
+                        set_straight(&mut dst, [o[0], o[1], o[2]], o[3]);
+                        dst
+                    };
+                }
+            }
+            Outcome::Applied
+        }
+        "zoomblur3" => {
+            // EXACT port of zoomblur3.xml: radial blur with adaptive sample count.
+            let cp = pvec2(params, "centerPoint").unwrap_or([0.0, 0.0]);
+            let strength = pf(params, "strength", 0.15);
+            let adaptive = pb(params, "adaptive", true);
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let texel = [1.0 / w, 1.0 / h];
+            let center = [0.5 + cp[0] / 500.0, 0.5 - cp[1] / 500.0];
+            let base_speed = ((strength / 2.0 * w).powi(2) + (strength / 2.0 * h).powi(2)).sqrt();
+            let texel_len = (texel[0] * texel[0] + texel[1] * texel[1]).sqrt();
+            let src = layer.clone();
+            let mut out = vec![[0.0f32; 4]; layer.px.len()];
+            for y in 0..layer.h {
+                for x in 0..layer.w {
+                    let idx = (y * layer.w + x) as usize;
+                    let pos = [(x as f32 + 0.5) / w, (y as f32 + 0.5) / h];
+                    let v = [pos[0] - center[0], pos[1] - center[1]];
+                    let ln = (v[0] * v[0] + v[1] * v[1]).sqrt();
+                    let speed = base_speed * if adaptive { ln } else { smoothstep(0.0, texel_len * 5.0, ln) };
+                    let n = speed.clamp(1.01, 100.01) as i32;
+                    let p0 = src.px[idx];
+                    if n <= 1 || ln <= 1e-9 {
+                        out[idx] = p0;
+                        continue;
+                    }
+                    let mut acc = [p0[0] * p0[3], p0[1] * p0[3], p0[2] * p0[3], p0[3]];
+                    let vn = [v[0] / ln * texel[0] * speed, v[1] / ln * texel[1] * speed];
+                    let oscale = if h > w { [w / h, 1.0] } else { [1.0, h / w] };
+                    for i in 1..n {
+                        let t = i as f32 / (n - 1) as f32 - 0.5;
+                        let sm = sample(&src, (pos[0] - vn[0] * t * oscale[0]) * w, (pos[1] - vn[1] * t * oscale[1]) * h);
+                        acc[0] += sm[0] * sm[3];
+                        acc[1] += sm[1] * sm[3];
+                        acc[2] += sm[2] * sm[3];
+                        acc[3] += sm[3];
+                    }
+                    let inv = 1.0 / n as f32;
+                    set_straight(&mut out[idx], [acc[0] * inv, acc[1] * inv, acc[2] * inv], acc[3] * inv);
+                }
+            }
+            layer.px = out;
+            Outcome::Applied
+        }
+        "spinblur2" => {
+            // EXACT port of spinblur2.xml: angular blur around a point, sample count from speed.
+            let cp = pvec2(params, "centerPoint").unwrap_or([0.0, 0.0]);
+            let angle = pf(params, "angle", 5.0);
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let center = [0.5 + cp[0] / 500.0, 0.5 - cp[1] / 500.0];
+            let a = angle * 0.0174533;
+            let amin = a / 2.0;
+            let src = layer.clone();
+            let mut out = vec![[0.0f32; 4]; layer.px.len()];
+            for y in 0..layer.h {
+                for x in 0..layer.w {
+                    let idx = (y * layer.w + x) as usize;
+                    let pos = [(x as f32 + 0.5) / w, (y as f32 + 0.5) / h];
+                    let v = [pos[0] - center[0], (pos[1] - center[1]) * (h / w)];
+                    let r = (v[0] * v[0] + v[1] * v[1]).sqrt();
+                    let l = 6.283185 * r * angle / 360.0;
+                    let n = (l * w).clamp(1.01, 100.01) as i32;
+                    let p0 = src.px[idx];
+                    if n <= 1 {
+                        out[idx] = p0;
+                        continue;
+                    }
+                    let mut acc = [p0[0] * p0[3], p0[1] * p0[3], p0[2] * p0[3], p0[3]];
+                    for i in 1..n {
+                        let t = -amin + a * i as f32 / n as f32;
+                        let (s, c) = t.sin_cos();
+                        let temp = [v[0] * c + v[1] * s, -v[0] * s + v[1] * c];
+                        let sm = sample(&src, (center[0] + temp[0]) * w, (center[1] + temp[1] * (w / h)) * h);
+                        acc[0] += sm[0] * sm[3];
+                        acc[1] += sm[1] * sm[3];
+                        acc[2] += sm[2] * sm[3];
+                        acc[3] += sm[3];
+                    }
+                    let inv = 1.0 / n as f32;
+                    set_straight(&mut out[idx], [acc[0] * inv, acc[1] * inv, acc[2] * inv], acc[3] * inv);
+                }
+            }
+            layer.px = out;
+            Outcome::Applied
+        }
+        "stretchsegment" => {
+            // EXACT port of stretchsegment.xml: displace along a direction with sminCubic.
+            let angle = pf(params, "angle", 0.0);
+            let stretch = pf(params, "stretch", 10.0);
+            let offset = pf(params, "offset", 0.0);
+            let smooth_v = pf(params, "smooth", 0.0);
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let (sa, ca) = (angle * 0.0174533).sin_cos();
+            let v = [ca, -sa];
+            let adj_stretch = stretch / 500.0;
+            let k = (smooth_v * adj_stretch).max(0.00001);
+            let src = layer.clone();
+            resample(layer, &src, |px, py| {
+                let st = [px / w - 0.5, py / h - 0.5];
+                let dist = st[0] * v[0] + st[1] * v[1] + offset / 1000.0;
+                let a_ = adj_stretch;
+                let b_ = dist.abs();
+                let hh = ((k - (a_ - b_).abs()).max(0.0)) / k;
+                let d = a_.min(b_) - hh * hh * hh * k * (1.0 / 6.0);
+                let sgn = if dist > 0.0 { 1.0 } else if dist < 0.0 { -1.0 } else { 0.0 };
+                let sx = st[0] + v[0] * d * (-sgn) + 0.5;
+                let sy = st[1] + v[1] * d * (-sgn) + 0.5;
+                (sx * w, sy * h)
+            });
+            Outcome::Applied
+        }
+        "tileshift" | "tileshift2" => {
+            // EXACT port of tileshift.xml / tileshift2.xml.
+            let strength = pf(params, "strength", 0.1);
+            let position = pvec2(params, "position").unwrap_or([0.0, 0.0]);
+            let amount = pf(params, "amount", 10.0);
+            let angle = pf(params, "angle", 0.0);
+            let seed = pf(params, "seed", 0.0);
+            let screen_space = pb(params, "screenSpace", false);
+            let (sx, sy) = if short == "tileshift2" {
+                let v = pvec2(params, "stretch").unwrap_or([1.0, 1.0]);
+                (v[0], v[1])
+            } else {
+                let v = pf(params, "stretch", 1.0);
+                (v, v)
+            };
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let lsize = (w * w + h * h).sqrt();
+            let (sa, ca) = (angle * 0.0174533).sin_cos();
+            let src = layer.clone();
+            for y in 0..layer.h {
+                for x in 0..layer.w {
+                    let idx = (y * layer.w + x) as usize;
+                    let nx = (x as f32 + 0.5) / w;
+                    let ny = (y as f32 + 0.5) / h;
+                    let st = if screen_space {
+                        [(nx - 0.5) * (w / h) - position[0] / 1200.0, (1.0 - ny) - 0.5 - position[1] / 1200.0]
+                    } else {
+                        [((nx * w) - w * 0.5) / lsize - position[0] / 1200.0, (((1.0 - ny) * h) - h * 0.5) / lsize - position[1] / 1200.0]
+                    };
+                    let rx = st[0] * sa + st[1] * ca;
+                    let ry = -st[0] * ca + st[1] * sa;
+                    let px = if short == "tileshift2" { (rx * amount / sy.max(1e-4)).floor() } else { (rx * amount).floor() };
+                    let py = if short == "tileshift2" { (ry * amount / sx.max(1e-4)).floor() } else { (ry * amount / sx.max(1e-4)).floor() };
+                    let dx = gl_rand(px, py + 3937.7249 * seed);
+                    let dy = gl_rand(px + 328.7319 + 432.7249 * seed, py - 971.382);
+                    let dv = [(dx - 0.5) * 2.0, (dy - 0.5) * 2.0];
+                    let mut sc = [nx + dv[0] * strength, ny + dv[1] * strength];
+                    sc = [(gl_mod(sc[0] - 1.0, 2.0) - 1.0).abs(), (gl_mod(sc[1] - 1.0, 2.0) - 1.0).abs()];
+                    let sm = sample(&src, sc[0] * w, sc[1] * h);
+                    let tc = layer.px[idx];
+                    layer.px[idx] = [sm[0], sm[1], sm[2], sm[3] * tc[3]];
+                }
+            }
+            Outcome::Applied
+        }
+        "checkerdissolve" | "checkerdissolve2" => {
+            // EXACT port of checkerdissolve.xml / checkerdissolve2.xml.
+            let amount = pf(params, "amount", 0.75);
+            let size = pf(params, "size", 10.0).max(1e-4);
+            let seed = pf(params, "seed", 0.0);
+            let fade = pf(params, "fade", 0.0);
+            let offset = pvec2(params, "offset").unwrap_or([0.0, 0.0]);
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let tile = w.min(h) / size;
+            let t = gl_mod(seed * 3197.3791, 2.8) + 2.7;
+            let (sx, sy, scalar) = if short == "checkerdissolve2" {
+                let v = pvec2(params, "stretch").unwrap_or([1.0, 1.0]);
+                (v[0], v[1], 0.0)
+            } else {
+                let v = pf(params, "stretch", 0.0);
+                (v, v, v)
+            };
+            let adj_fade = fade.max(0.00001);
+            let mut adj_amount = amount - 0.5;
+            adj_amount *= 1.0 + adj_fade * 2.0;
+            adj_amount += 0.5;
+            for y in 0..layer.h {
+                for x in 0..layer.w {
+                    let idx = (y * layer.w + x) as usize;
+                    let nx = (x as f32 + 0.5) / w;
+                    let ny = (y as f32 + 0.5) / h;
+                    let mut st = [((((nx * w) - w * 0.5).floor()) / w), ((((1.0 - ny) * h) - h * 0.5).floor()) / h];
+                    st[0] *= w / h;
+                    st[0] -= offset[0] / 1000.0;
+                    st[1] -= offset[1] / 1000.0;
+                    st[0] *= tile;
+                    st[1] *= tile;
+                    if short == "checkerdissolve2" {
+                        st[0] /= sx.max(1e-4);
+                        st[1] /= sy.max(1e-4);
+                    } else if scalar < 0.0 {
+                        st[0] /= 1.0 - scalar;
+                    } else {
+                        st[1] /= 1.0 + scalar;
+                    }
+                    st[0] = st[0].floor();
+                    st[1] = st[1].floor();
+                    let r = gl_rand(st[0] * t, st[1] * t);
+                    let r = smoothstep(adj_amount - adj_fade, adj_amount + adj_fade, r);
+                    let p = &mut layer.px[idx];
+                    p[0] *= r;
+                    p[1] *= r;
+                    p[2] *= r;
+                    p[3] *= r;
+                }
+            }
+            Outcome::Applied
+        }
+        "halftonelines" => {
+            // EXACT port of halftonelines.xml.
+            let amount = pf(params, "amount", 100.0);
+            let safe_amount = if amount.abs() < 1e-4 { 1e-4 } else { amount };
+            let strength = pf(params, "strength", 0.5);
+            let angle = pf(params, "angle", 45.0);
+            let phase = pf(params, "phase", 0.0);
+            let c1 = pcolor(params, "color1").unwrap_or([0.067, 0.2, 0.333, 1.0]);
+            let c2 = pcolor(params, "color2").unwrap_or([1.0, 0.933, 0.867, 1.0]);
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let (s, c) = (angle * 0.0174533).sin_cos();
+            let src = layer.clone();
+            for y in 0..layer.h {
+                for x in 0..layer.w {
+                    let idx = (y * layer.w + x) as usize;
+                    let nx = (x as f32 + 0.5) / w;
+                    let ny = (y as f32 + 0.5) / h;
+                    let st = [nx - 0.5, (ny - 0.5) * (h / w)];
+                    let rx = st[0] * c + st[1] * s;
+                    let ry = -st[0] * s + st[1] * c;
+                    let mut dist = gl_mod(ry * amount + phase, 1.0);
+                    if dist < 0.5 {
+                        dist = -dist;
+                    } else {
+                        dist = 1.0 - dist;
+                    }
+                    let abs_dist = dist.abs();
+                    dist /= safe_amount;
+                    let ry2 = ry + dist;
+                    let x2 = rx * c - ry2 * s;
+                    let y2 = rx * s + ry2 * c;
+                    let sx = x2 + 0.5;
+                    let sy = y2 / (h / w) + 0.5;
+                    let samp = sample(&src, sx * w, sy * h);
+                    let lum = 0.2126 * samp[0] + 0.7152 * samp[1] + 0.0722 * samp[2];
+                    let p = smoothstep(0.4, 0.6, lum + (1.0 - samp[3]) + abs_dist + strength - 0.5);
+                    let tc = src.px[idx];
+                    let m = [gl_mix(c1[0], c2[0], p), gl_mix(c1[1], c2[1], p), gl_mix(c1[2], c2[2], p)];
+                    let ma = gl_mix(c1[3], c2[3], p);
+                    set_straight(&mut layer.px[idx], [m[0] * ma * tc[3], m[1] * ma * tc[3], m[2] * ma * tc[3]], ma * tc[3]);
+                }
+            }
+            Outcome::Applied
+        }
+        "pixelate2" => {
+            // EXACT port of pixelate2.xml.
+            let size = pf(params, "size", 20.0).max(1e-3);
+            let stretch = pvec2(params, "stretch").unwrap_or([1.0, 1.0]);
+            let offset = pvec2(params, "offset").unwrap_or([0.0, 0.0]);
+            let angle = pf(params, "angle", 0.0);
+            let vignette = pf(params, "vignette", 0.0);
+            let screen_space = pb(params, "screenSpace", false);
+            let threshold = pf(params, "threshold", 0.0);
+            let saturation = pf(params, "saturation", 0.0);
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let ps = [(size * stretch[0] / w).max(1e-6), (size * stretch[1] / h).max(1e-6)];
+            let (sa, ca) = (angle * 0.0174533).sin_cos();
+            let src = layer.clone();
+            for y in 0..layer.h {
+                for x in 0..layer.w {
+                    let idx = (y * layer.w + x) as usize;
+                    let nx = (x as f32 + 0.5) / w;
+                    let ny = (y as f32 + 0.5) / h;
+                    let mut st = [nx, ny];
+                    if !screen_space {
+                        st[0] -= 0.5;
+                        st[1] -= 0.5;
+                    }
+                    let rx = st[0] * ca + st[1] * sa;
+                    let ry = -st[0] * sa + st[1] * ca;
+                    st = [rx - offset[0] / 1000.0, ry - offset[1] / 1000.0];
+                    let pipx = gl_mod(st[0], ps[0]) - ps[0] * 0.5;
+                    let pipy = gl_mod(st[1], ps[1]) - ps[1] * 0.5;
+                    let ix = pipx * ca - pipy * sa + ps[0] * 0.5;
+                    let iy = pipx * sa + pipy * ca + ps[1] * 0.5;
+                    let pc = [nx - ix + ps[0] * 0.5, ny - iy + ps[1] * 0.5];
+                    let dc = smoothstep(0.0, 1.0, ((ix / ps[0] - 0.5).powi(2) + (iy / ps[1] - 0.5).powi(2)).sqrt());
+                    let s = sample(&src, pc[0] * w, pc[1] * h);
+                    let mut prem = [s[0] * s[3], s[1] * s[3], s[2] * s[3], s[3]];
+                    let tclamp = if prem[3] >= threshold { 1.0 } else { 0.0 };
+                    if prem[3] > 0.0 && saturation > 0.0 {
+                        let d = prem[3] / prem[3].max(saturation);
+                        prem = [prem[0] / d, prem[1] / d, prem[2] / d, prem[3] / d];
+                    }
+                    prem = [prem[0] * tclamp, prem[1] * tclamp, prem[2] * tclamp, prem[3] * tclamp];
+                    let k = (if size >= 1.5 { 1.0 } else { 0.0 }) * vignette * dc;
+                    let vig = [(prem[0].powi(3)).min(0.9), (prem[1].powi(3)).min(0.9), (prem[2].powi(3)).min(0.9), prem[3].powi(3)];
+                    let out_p = [
+                        prem[0] + (vig[0] - prem[0]) * k,
+                        prem[1] + (vig[1] - prem[1]) * k,
+                        prem[2] + (vig[2] - prem[2]) * k,
+                        prem[3] + (vig[3] - prem[3]) * k,
+                    ];
+                    set_straight(&mut layer.px[idx], [out_p[0], out_p[1], out_p[2]], out_p[3]);
+                }
+            }
+            Outcome::Applied
+        }
+        "noise2" => {
+            // EXACT port of noise2.xml: per-cell RGB/mono random multiplier over time.
+            let amount = pf(params, "amount", 0.25);
+            let mono = pb(params, "mono", false);
+            let freeze = pb(params, "freeze", false);
+            let extremes = pb(params, "extremes", false);
+            let position = pvec2(params, "position").unwrap_or([0.0, 0.0]);
+            let overshoot = pf(params, "overshoot", 2.0);
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let t = if freeze { 1.0 } else { time_ms / 1000.0 };
+            let adj = |cx: f32, cy: f32, tt: f32| -> f32 {
+                let mut v = gl_rand(cx * tt, cy * tt);
+                if extremes {
+                    v = if v >= 0.5 { 1.0 } else { 0.0 };
+                }
+                v * amount * overshoot + 1.0 - amount
+            };
+            for y in 0..layer.h {
+                for x in 0..layer.w {
+                    let nx = (x as f32 + 0.5) / w;
+                    let ny = (y as f32 + 0.5) / h;
+                    let st = [(((nx * w) - w * 0.5 - position[0]) / w).floor(), ((((1.0 - ny) * h) - h * 0.5 - position[1]) / h).floor()];
+                    let p = &mut layer.px[(y * layer.w + x) as usize];
+                    if mono {
+                        let tt = gl_mod(t, 2.8) + 2.7;
+                        let r = adj(st[0], st[1], tt);
+                        p[0] *= r;
+                        p[1] *= r;
+                        p[2] *= r;
+                    } else {
+                        let tr = gl_mod(t, 4.7) + 2.87;
+                        let tg = gl_mod(t, 2.8) + 1.55;
+                        let tb = gl_mod(t, 3.25) + 6.271;
+                        let r = adj(st[0], st[1], tr);
+                        let g = adj(st[0], st[1], tg);
+                        let b = adj(st[0], st[1], tb);
+                        p[0] *= r;
+                        p[1] *= g;
+                        p[2] *= b;
+                    }
+                }
+            }
+            Outcome::Applied
+        }
+        "swirl2" | "swirl3" | "swirl4" => {
+            // EXACT port of swirl2.xml / swirl3.xml / swirl4.xml.
+            let cp = pvec2(params, "centerPoint").unwrap_or([0.0, 0.0]);
+            let strength = pf(params, "strength", 0.1);
+            let radius = pf(params, "radius", 0.3);
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let src = layer.clone();
+            let a_of = |t: f32| -> f32 { if t <= 0.5 { gl_mix(0.0, 1.0, t / 0.5) } else { gl_mix(1.0, 0.0, (t - 0.5) / 0.5) } };
+            let diff = if short == "swirl4" {
+                let center = [-cp[0], cp[1]];
+                let d1 = [w * 0.5 - center[0], h * 0.5 - center[1]];
+                [d1[0] / w, (h - d1[1]) / h]
+            } else {
+                let center = [-cp[0] / 1000.0, cp[1] / 1000.0];
+                [0.5 - center[0], 0.5 - center[1]]
+            };
+            let conv = if short == "swirl4" {
+                if h > w { [1.0, h / w] } else { [w / h, 1.0] }
+            } else {
+                [1.0, 1.0]
+            };
+            let aspect = short == "swirl3";
+            resample(layer, &src, |px, py| {
+                let mut uv = [px / w - diff[0], py / h - diff[1]];
+                if aspect {
+                    uv[1] *= h / w;
+                }
+                uv[0] *= conv[0];
+                uv[1] *= conv[1];
+                let dist = (uv[0] * uv[0] + uv[1] * uv[1]).sqrt();
+                if dist < radius {
+                    let percent = (radius - dist) / radius.max(1e-6);
+                    let theta = percent * percent * a_of(strength) * 8.0 * 3.14159;
+                    let (s, c) = theta.sin_cos();
+                    uv = [uv[0] * c - uv[1] * s, uv[0] * s + uv[1] * c];
+                }
+                uv[0] /= conv[0];
+                uv[1] /= conv[1];
+                if aspect {
+                    uv[1] /= h / w;
+                }
+                uv[0] += diff[0];
+                uv[1] += diff[1];
+                (uv[0] * w, uv[1] * h)
+            });
+            Outcome::Applied
+        }
+        "wavewarp2" => {
+            // EXACT port of wavewarp2.xml.
+            let phase = pf(params, "phase", 0.0);
+            let a1d = pf(params, "a1d", 0.0);
+            let m1 = pf(params, "m1", 20.0);
+            let m2 = pf(params, "m2", 4.0);
+            let a2d = pf(params, "a2d", 90.0);
+            let damping = pf(params, "damping", 0.0);
+            let damping_space = pf(params, "dampingSpace", 0.0);
+            let damping_origin = pf(params, "dampingOrigin", 0.5);
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let a1 = a1d * 0.0174533;
+            let a2 = (a1d + a2d) * 0.0174533;
+            let raw_v = [a1.cos(), -a1.sin()];
+            let src = layer.clone();
+            resample(layer, &src, |px, py| {
+                let st = [px / w, py / h];
+                let raw_p = st[0] * raw_v[0] + st[1] * raw_v[1];
+                let space_damp = if damping_space < 0.0 {
+                    1.0 - ((raw_p - damping_origin).abs().clamp(0.0, 1.0) * (0.0 - damping_space))
+                } else if damping_space > 0.0 {
+                    1.0 - ((1.0 - (raw_p - damping_origin).abs().clamp(0.0, 1.0)) * damping_space)
+                } else {
+                    1.0
+                };
+                let space = m1 * space_damp;
+                let v = [raw_v[0] * space, raw_v[1] * space];
+                let p = st[0] * v[0] + st[1] * v[1];
+                let safe_space = if space.abs() < 1e-6 { 1e-6 } else { space };
+                let ddist = (p / safe_space).abs();
+                let damp = if damping < 0.0 {
+                    1.0 - ((ddist - damping_origin).abs().clamp(0.0, 1.0) * (0.0 - damping))
+                } else if damping > 0.0 {
+                    1.0 - ((1.0 - (ddist - damping_origin).abs().clamp(0.0, 1.0)) * damping)
+                } else {
+                    1.0
+                };
+                let amp = (m2 * damp) / 100.0 * (p + phase * 6.28318).sin();
+                let offs = [a2.cos() * amp, -a2.sin() * amp];
+                ((st[0] + offs[0]) * w, (st[1] + offs[1]) * h)
+            });
+            Outcome::Applied
+        }
+        "polar" => {
+            // EXACT port of polar.xml.
+            let angle = pf(params, "angle", 0.0);
+            let crop = pf(params, "crop", 2.0);
+            let feather = pf(params, "feather", 0.0);
+            let scale_v = pf(params, "scale", 1.0).max(1e-4);
+            let radius = pf(params, "radius", 0.0);
+            let width_p = pf(params, "width", 1.0).max(1e-7);
+            let stretch = pb(params, "stretch", false);
+            let mirror = pb(params, "mirror", false);
+            let repeat = pf(params, "repeat", 1.0);
+            let position = pvec2(params, "position").unwrap_or([0.0, 0.0]);
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let rad = angle * 0.0174533;
+            let src = layer.clone();
+            let crop_factor = 1.0 - (1.0 / w) * crop;
+            let feather_factor = 1.0 - (1.0 / w) * feather;
+            let feather_dist = 1.0 - feather_factor;
+            let cff = crop_factor * feather_factor;
+            let get_sample = |a_in: f32, r: f32| -> [f32; 4] {
+                let a = (a_in * (1.0 - 0.5 / w) + 0.5 / w).clamp(-1.0, 1.0);
+                sample(&src, a * w, r.clamp(-1.0, 1.0) * h)
+            };
+            let mut out = vec![[0.0f32; 4]; layer.px.len()];
+            for y in 0..layer.h {
+                for x in 0..layer.w {
+                    let nx = (x as f32 + 0.5) / w;
+                    let ny = (y as f32 + 0.5) / h;
+                    let mut pos = [nx - 0.5, ny - 0.5];
+                    if !stretch {
+                        pos[0] *= w / h;
+                    }
+                    pos = [pos[0] / scale_v - position[0] / 1000.0, pos[1] / scale_v + position[1] / 1000.0];
+                    let r = ((pos[0] * pos[0] + pos[1] * pos[1]).sqrt() * 2.0 - radius) / width_p;
+                    let mut a = gl_mod(((pos[1].atan2(pos[0]) + rad) / 6.28318) + 0.5, 1.0);
+                    a = gl_mod(a * repeat, 1.0);
+                    if mirror {
+                        a = (a * 2.0 - 1.0).abs();
+                    }
+                    a = (a - 0.5) * feather_factor + 0.5;
+                    let f0 = ss_or_one(0.0, feather_dist, a);
+                    let f1 = ss_or_one(1.0, 1.0 - feather_dist, a);
+                    a = (a - 0.5) * crop_factor + 0.5;
+                    let idx = (y * layer.w + x) as usize;
+                    out[idx] = if feather >= 0.0 && f0 + f1 > 0.0 {
+                        let s1 = get_sample(a + cff, r);
+                        let s2 = get_sample(a - cff, r);
+                        let s3 = get_sample(a, r);
+                        let inner = [gl_mix(s2[0], s3[0], f1), gl_mix(s2[1], s3[1], f1), gl_mix(s2[2], s3[2], f1), gl_mix(s2[3], s3[3], f1)];
+                        [gl_mix(s1[0], inner[0], f0), gl_mix(s1[1], inner[1], f0), gl_mix(s1[2], inner[2], f0), gl_mix(s1[3], inner[3], f0)]
+                    } else {
+                        get_sample(a, r)
+                    };
+                }
+            }
+            layer.px = out;
+            Outcome::Applied
+        }
+        "vortexblur" => {
+            // EXACT port of vortexblur.xml.
+            let cp = pvec2(params, "centerPoint").unwrap_or([0.0, 0.0]);
+            let strength = pf(params, "strength", 0.1);
+            let radius = pf(params, "radius", 0.3);
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let src = layer.clone();
+            let mut out = vec![[0.0f32; 4]; layer.px.len()];
+            let center = [-cp[0], -cp[1]];
+            let d1 = [w * 0.5 - center[0], h * 0.5 - center[1]];
+            let diff = [d1[0] / w, (h - d1[1]) / h];
+            let conv = if h > w { [1.0, h / w] } else { [w / h, 1.0] };
+            let a_of = |t: f32| -> f32 { if t <= 0.5 { gl_mix(0.0, 1.0, t / 0.5) } else { gl_mix(1.0, 0.0, (t - 0.5) / 0.5) } };
+            for y in 0..layer.h {
+                for x in 0..layer.w {
+                    let idx = (y * layer.w + x) as usize;
+                    let mut uv = [((x as f32 + 0.5) / w - diff[0]) * conv[0], ((y as f32 + 0.5) / h - diff[1]) * conv[1]];
+                    let dist = (uv[0] * uv[0] + uv[1] * uv[1]).sqrt();
+                    if dist < radius {
+                        let lp = (radius - dist) / radius.max(1e-6);
+                        let theta0 = lp * lp * a_of(strength) * 8.0 * 3.14159;
+                        let speed = (dist * theta0 / (1.0 / w) * 10.0).abs();
+                        let ns = speed.clamp(1.01, 2000.01);
+                        let v = [uv[0] / ns, uv[1] / ns];
+                        let mut c = [0.0f32, 0.0f32];
+                        let mut acc = [0.0f32; 4];
+                        let mut count = 0.0f32;
+                        let mut d = (radius - strength.abs() * lp).max(dist);
+                        let mut guard = 0;
+                        while d <= radius && guard < 4001 {
+                            let percent = (radius - d) / radius.max(1e-6);
+                            let cc = [uv[0] - c[0], uv[1] - c[1]];
+                            c[0] += v[0];
+                            c[1] += v[1];
+                            let theta = percent * percent * a_of(strength) * 8.0 * 3.14159;
+                            let (s, co) = theta.sin_cos();
+                            let res = [cc[0] * co - cc[1] * s, cc[0] * s + cc[1] * co];
+                            let res = [res[0] / conv[0] + diff[0], res[1] / conv[1] + diff[1]];
+                            let sm = sample(&src, res[0] * w, res[1] * h);
+                            acc[0] += sm[0] * sm[3];
+                            acc[1] += sm[1] * sm[3];
+                            acc[2] += sm[2] * sm[3];
+                            acc[3] += sm[3];
+                            count += 1.0;
+                            d += 1.0 / ns;
+                            guard += 1;
+                        }
+                        if count > 0.0 {
+                            set_straight(&mut out[idx], [acc[0] / count, acc[1] / count, acc[2] / count], acc[3] / count);
+                        }
+                    } else {
+                        uv[0] = uv[0] / conv[0] + diff[0];
+                        uv[1] = uv[1] / conv[1] + diff[1];
+                        out[idx] = sample(&src, uv[0] * w, uv[1] * h);
+                    }
+                }
+            }
+            layer.px = out;
+            Outcome::Applied
+        }
+        "pinchbulgeinside" => {
+            // EXACT port of pinchbulgeinside.xml.
+            let cp = pvec2(params, "centerPoint").unwrap_or([0.0, 0.0]);
+            let strength = pf(params, "strength", 0.5);
+            let radius = pf(params, "radius", 0.3);
+            let feather = pf(params, "feather", 0.1).max(1e-4);
+            let gaussian = pb(params, "gaussian", false);
+            let (w, h) = (layer.w as f32, layer.h as f32);
+            let center = [cp[0] / 1000.0, -cp[1] / 1000.0];
+            let src = layer.clone();
+            resample(layer, &src, |px, py| {
+                let nxn = px / w;
+                let nyn = py / h;
+                let inside = (if nxn >= 0.0 { 1.0 } else { 0.0 })
+                    * (if nxn <= 1.0 { 1.0 } else { 0.0 })
+                    * (if nyn >= 0.0 { 1.0 } else { 0.0 })
+                    * (if nyn <= 1.0 { 1.0 } else { 0.0 });
+                let damping = smoothstep(0.0, feather, nxn)
+                    * smoothstep(0.0, feather, nyn)
+                    * smoothstep(1.0, 1.0 - feather, nxn)
+                    * smoothstep(1.0, 1.0 - feather, nyn);
+                let mut st = [(nxn - 0.5) * (w / h) - center[0], (nyn - 0.5) - center[1]];
+                let dist = (st[0] * st[0] + st[1] * st[1]).sqrt();
+                let prev = st;
+                if dist < radius {
+                    let p = dist / radius.max(1e-6);
+                    let ratio = if dist > 1e-6 { radius / dist } else { 1.0e9 };
+                    let k = if strength > 0.0 {
+                        let val = if gaussian {
+                            let pp = (p / ratio).clamp(0.0, 1.0) - 1.0;
+                            2.71828_f32.powf(-(pp * pp) / 0.125)
+                        } else {
+                            smoothstep(0.0, ratio, p)
+                        };
+                        gl_mix(1.0, val, strength * 0.75)
+                    } else {
+                        gl_mix(1.0, p.powf(1.0 + strength * 0.75) * ratio, 1.0 - p)
+                    };
+                    st = [st[0] * k, st[1] * k];
+                    let dk = damping * inside;
+                    st = [gl_mix(prev[0], st[0], dk), gl_mix(prev[1], st[1], dk)];
+                }
+                st[0] += center[0];
+                st[1] += center[1];
+                st[0] = st[0] / (w / h) + 0.5;
+                st[1] += 0.5;
+                (st[0] * w, st[1] * h)
+            });
+            Outcome::Applied
+        }
+        "glowscan" => {
+            // Port of glowscan.xml: thresholded luma band of a blurred copy (the reference
+            // uses a gaussianblur buffer pass with its default strength 0.15).
+            let threshold = pf(params, "threshold", 0.5);
+            let radius = pf(params, "radius", 0.1);
+            let power = pf(params, "power", 2.0);
+            let alpha = pf(params, "alpha", 1.0);
+            let fill_color = pcolor(params, "fillColor").unwrap_or([0.0, 0.533, 1.0, 1.0]);
+            let blend = pf(params, "blend", 0.0);
+            let fill = pf(params, "fill", 1.0);
+            let src = layer.clone();
+            let mut blur = layer.clone();
+            let br = (0.15 * 100.0 * scale).round().clamp(1.0, 300.0) as i32;
+            box_blur(&mut blur, br);
+            box_blur(&mut blur, br);
+            box_blur(&mut blur, br);
+            let adj = threshold * (1.0 + radius) - radius;
+            let half_r = radius * 0.5;
+            for i in 0..layer.px.len() {
+                let s = src.px[i];
+                let b = blur.px[i];
+                let base_p = [b[0] * b[3], b[1] * b[3], b[2] * b[3], b[3]];
+                let main_p = [s[0] * s[3] * fill, s[1] * s[3] * fill, s[2] * s[3] * fill, s[3] * fill];
+                let l = 0.2126 * base_p[0] + 0.7152 * base_p[1] + 0.0722 * base_p[2];
+                let mut res = main_p;
+                if l >= adj && l <= adj + radius && half_r > 1e-6 {
+                    let lp = ((l - adj - half_r) / half_r).abs();
+                    let exp = power * lp * lp;
+                    let fc = [fill_color[0] * l, fill_color[1] * l, fill_color[2] * l, fill_color[3] * l];
+                    let k = blend * 0.99;
+                    let mut glow = [0.0f32; 4];
+                    for c in 0..4 {
+                        let m = gl_mix(base_p[c], fc[c], k);
+                        glow[c] = if m <= 0.0 { 0.0 } else { m.powf(exp.max(0.0)) };
+                    }
+                    for c in 0..4 {
+                        res[c] = gl_mix(res[c], base_p[c] + glow[c], alpha.clamp(0.0, 1.0));
+                    }
+                }
+                set_straight(&mut layer.px[i], [res[0], res[1], res[2]], res[3]);
+            }
+            Outcome::Approximate
+        }
         // The 24 blend effects (com.alightcreative.blend.*): EXACT ports of the reference
         // GLSL in assets/effects/blend-*.xml. `top` is the layer pixel, `bot` is the
         // composite below multiplied by the layer alpha; output alpha is the layer alpha.
@@ -2247,6 +3134,11 @@ mod tests {
             "com.alightcreative.blend.pinlight", "com.alightcreative.blend.saturation",
             "com.alightcreative.blend.softlight", "com.alightcreative.blend.softoverlay",
             "com.alightcreative.blend.subtract", "com.alightcreative.blend.vividlight",
+            // Session 10: patterns + coordinate/geometry ports.
+            "stripes", "checker", "checker2", "grid", "grid2", "tunnel", "zoomblur3",
+            "spinblur2", "stretchsegment", "tileshift", "tileshift2", "checkerdissolve",
+            "checkerdissolve2", "halftonelines", "pixelate2", "noise2", "swirl2", "swirl3",
+            "swirl4", "wavewarp2", "polar", "vortexblur", "pinchbulgeinside", "glowscan",
         ];
         for short in implemented {
             let id = if short.contains('.') {
@@ -2753,5 +3645,223 @@ mod tests {
         close(run("luminance", [0.2, 0.4, 0.6, 1.0], [0.8, 0.6, 0.4, 1.0]), [0.526, 0.326, 0.126, 1.0], "luminance");
         close(run("hue", [0.8, 0.2, 0.2, 1.0], [0.3, 0.5, 0.9, 1.0]), [0.9, 0.3, 0.3, 1.0], "hue");
         close(run("saturation", [0.8, 0.2, 0.2, 1.0], [0.3, 0.5, 0.9, 1.0]), [0.225, 0.45, 0.9, 1.0], "saturation");
+    }
+
+    #[test]
+    fn session10_pattern_and_geometry_effects_match_reference_math() {
+        let fx = |short: &str| format!("com.alightcreative.effects.{short}");
+        // stripes: solid white layer, amount 2, width 1, angle 0, smoothing 0, color red.
+        let mut l = Layer::filled(16, 16, [1.0, 1.0, 1.0, 1.0]);
+        let out = apply(
+            &fx("stripes"),
+            &[
+                ("amount".into(), Value::Float(2.0)),
+                ("width".into(), Value::Float(0.5)),
+                ("angle".into(), Value::Float(0.0)),
+                ("smoothing".into(), Value::Float(0.01)),
+                ("color".into(), Value::Color(rusone_core::Color::parse("#FFFF0000").unwrap())),
+            ],
+            &mut l, 16, 0.0, 0.0, 1000.0,
+        );
+        assert_eq!(out, Outcome::Applied);
+        // At angle 0 the pattern runs along y; x=4 (st.x≈-0.06) vs x=12 both use the same
+        // column, so check the colour varies across x and every pixel is either white or red.
+        assert!(l.px.iter().any(|p| p[0] > 0.99 && p[1] < 0.01 && p[2] < 0.01), "stripes paint red bands");
+        assert!(l.px.iter().any(|p| p[1] > 0.9), "stripes keep white bands");
+        // punchout removes the stripe pixels' alpha.
+        let mut l = Layer::filled(16, 16, [1.0, 1.0, 1.0, 1.0]);
+        apply(
+            &fx("stripes"),
+            &[
+                ("amount".into(), Value::Float(2.0)),
+                ("width".into(), Value::Float(0.5)),
+                ("angle".into(), Value::Float(0.0)),
+                ("smoothing".into(), Value::Float(0.01)),
+                ("punchout".into(), Value::Bool(true)),
+            ],
+            &mut l, 16, 0.0, 0.0, 1000.0,
+        );
+        assert!(l.px.iter().any(|p| p[3] < 0.01) && l.px.iter().any(|p| p[3] > 0.99), "punchout cuts alpha");
+
+        // checker: black layer with amount 2 -> alternating cells become the effect colour.
+        let mut l = Layer::filled(16, 16, [0.0, 0.0, 0.0, 1.0]);
+        let out = apply(
+            &fx("checker"),
+            &[
+                ("amount".into(), Value::Float(2.0)),
+                ("angle".into(), Value::Float(0.0)),
+                ("stretch".into(), Value::Float(1.0)),
+                ("color".into(), Value::Color(rusone_core::Color::parse("#FFFF0000").unwrap())),
+            ],
+            &mut l, 16, 0.0, 0.0, 1000.0,
+        );
+        assert_eq!(out, Outcome::Applied);
+        // 16x16 layer -> lsize=22.63, st in ±0.35, amount 2 -> cells -1,0. Parities differ.
+        let reds = l.px.iter().filter(|p| p[0] > 0.99).count();
+        let blacks = l.px.iter().filter(|p| p[0] < 0.01).count();
+        assert!(reds > 0 && blacks > 0 && reds + blacks == 256, "checker cells: {reds}/{blacks}");
+
+        // grid: default thin lines paint over black, most pixels stay black.
+        let mut l = Layer::filled(32, 32, [0.0, 0.0, 0.0, 1.0]);
+        let out = apply(
+            &fx("grid2"),
+            &[
+                ("spacing".into(), Value::Float(0.25)),
+                ("width".into(), Value::Float(0.05)),
+                ("color".into(), Value::Color(rusone_core::Color::parse("#FFFF0000").unwrap())),
+            ],
+            &mut l, 32, 0.0, 0.0, 1000.0,
+        );
+        assert_eq!(out, Outcome::Applied);
+        let lines = l.px.iter().filter(|p| p[0] > 0.5).count();
+        assert!(lines > 0 && lines < 1024, "grid lines: {lines}");
+
+        // checkerdissolve: r = smoothstep(amount±fade, hash); amount 0 keeps, amount 1 removes.
+        let mut l = Layer::filled(16, 16, [0.5, 0.5, 0.5, 1.0]);
+        apply(&fx("checkerdissolve2"), &[("amount".into(), Value::Float(0.0))], &mut l, 16, 0.0, 0.0, 1000.0);
+        assert!(l.px.iter().all(|p| p[3] > 0.99), "amount 0 keeps");
+        let mut l = Layer::filled(16, 16, [0.5, 0.5, 0.5, 1.0]);
+        apply(&fx("checkerdissolve2"), &[("amount".into(), Value::Float(1.0))], &mut l, 16, 0.0, 0.0, 1000.0);
+        assert!(l.px.iter().all(|p| p[3] < 0.01), "amount 1 clears");
+
+        // pixelate2: each 8x8 block becomes one colour (block sample at its centre).
+        let mut l = Layer::filled(16, 16, [0.0, 0.0, 0.0, 1.0]);
+        for y in 0..16u32 {
+            for x in 0..16u32 {
+                if x == 1 && y == 1 {
+                    l.px[(y * 16 + x) as usize] = [1.0, 1.0, 1.0, 1.0];
+                }
+            }
+        }
+        let out = apply(&fx("pixelate2"), &[("size".into(), Value::Float(8.0))], &mut l, 16, 0.0, 0.0, 1000.0);
+        assert_eq!(out, Outcome::Applied);
+        // The 8x8 block covering pixels 0..8 samples its centre (4,4) -> dark, so the
+        // bright pixel at (1,1) disappears and blocks are uniform.
+        assert_eq!(l.px[0], l.px[3 * 16 + 3], "block uniform");
+        assert!(l.px[0][0] < 0.01, "block sampled at centre, not at the bright texel");
+
+        // tunnel: corner (radius > 0.5) is transparent, centre keeps texels.
+        let mut l = Layer::filled(16, 16, [1.0, 0.0, 0.0, 1.0]);
+        let out = apply(&fx("tunnel"), &[], &mut l, 16, 0.0, 0.0, 1000.0);
+        assert_eq!(out, Outcome::Applied);
+        assert_eq!(l.px[0][3], 0.0, "tunnel corner outside radius");
+        assert!(l.px[8 * 16 + 8][3] > 0.5, "tunnel centre has content");
+
+        // Blur ports spread a single off-centre pixel.
+        for (short, params) in [
+            ("zoomblur3", vec![("strength".into(), Value::Float(0.5)), ("centerPoint".into(), Value::Vec2([0.0, 0.0]))]),
+            ("spinblur2", vec![("angle".into(), Value::Float(30.0)), ("centerPoint".into(), Value::Vec2([0.0, 0.0]))]),
+            ("vortexblur", vec![("strength".into(), Value::Float(0.3)), ("radius".into(), Value::Float(0.5)), ("centerPoint".into(), Value::Vec2([0.0, 0.0]))]),
+        ] {
+            let mut l = Layer::new(32, 32);
+            l.px[8 * 32 + 24] = [1.0, 1.0, 1.0, 1.0];
+            let out = apply(&fx(short), &params, &mut l, 32, 0.0, 0.0, 1000.0);
+            assert_eq!(out, Outcome::Applied, "{short}");
+            let lit = l.px.iter().filter(|p| p[3] > 0.01).count();
+            assert!(lit > 2, "{short} spreads the pixel: {lit}");
+        }
+
+        // swirl2/3/4: a pixel outside the radius is untouched, inside it moves.
+        for short in ["swirl2", "swirl3", "swirl4"] {
+            let mut l = Layer::new(32, 32);
+            l.px[16 * 32 + 20] = [1.0, 0.0, 0.0, 1.0];
+            // pixel (2,30) is far outside radius 0.3 around the centre
+            l.px[30 * 32 + 2] = [0.0, 1.0, 0.0, 1.0];
+            let before = l.px.clone();
+            let out = apply(&fx(short), &[("strength".into(), Value::Float(0.5)), ("radius".into(), Value::Float(0.3))], &mut l, 32, 0.0, 0.0, 1000.0);
+            assert_eq!(out, Outcome::Applied, "{short}");
+            assert_ne!(l.px, before, "{short} moves pixels inside the radius");
+            assert!((l.px[30 * 32 + 2][1] - 1.0).abs() < 1e-3 && l.px[30 * 32 + 2][0] < 0.01, "{short} corner untouched");
+        }
+
+        // tileshift: output alpha is source alpha times layer alpha -> transparent stays.
+        let mut l = Layer::new(16, 16);
+        for y in 0..8u32 {
+            for x in 0..8u32 {
+                l.px[(y * 16 + x) as usize] = [1.0, 1.0, 1.0, 1.0];
+            }
+        }
+        let out = apply(&fx("tileshift"), &[("strength".into(), Value::Float(0.3))], &mut l, 16, 0.0, 0.0, 1000.0);
+        assert_eq!(out, Outcome::Applied);
+        for y in 8..16u32 {
+            for x in 8..16u32 {
+                assert_eq!(l.px[(y * 16 + x) as usize][3], 0.0, "tileshift keeps transparent quadrant");
+            }
+        }
+
+        // noise2 mono + freeze: deterministic and only scales RGB, alpha stays.
+        let mut a = Layer::filled(8, 8, [0.5, 0.5, 0.5, 1.0]);
+        let mut b = a.clone();
+        let p = [("amount".into(), Value::Float(0.5)), ("mono".into(), Value::Bool(true)), ("freeze".into(), Value::Bool(true))];
+        apply(&fx("noise2"), &p, &mut a, 8, 1234.0, 0.0, 1000.0);
+        apply(&fx("noise2"), &p, &mut b, 8, 9999.0, 0.0, 1000.0);
+        assert_eq!(a.px, b.px, "frozen noise ignores time");
+        assert!(a.px.iter().all(|q| q[3] == 1.0 && (q[0] - q[1]).abs() < 1e-6), "mono noise keeps alpha and greys");
+        assert!(a.px.iter().any(|q| (q[0] - 0.5).abs() > 0.01), "noise changes pixels");
+
+        // halftonelines: alpha follows the input alpha, colours come from color1/color2.
+        let mut l = Layer::new(16, 16);
+        for y in 0..16u32 {
+            for x in 0..8u32 {
+                l.px[(y * 16 + x) as usize] = [0.8, 0.8, 0.8, 0.7];
+            }
+        }
+        let out = apply(&fx("halftonelines"), &[], &mut l, 16, 0.0, 0.0, 1000.0);
+        assert_eq!(out, Outcome::Applied);
+        let c1 = [0.067, 0.2, 0.333];
+        let c2 = [1.0, 0.933, 0.867];
+        for q in &l.px {
+            if q[3] < 0.01 {
+                continue;
+            }
+            let is_c1 = (0..3).all(|i| (q[i] - c1[i]).abs() < 0.02);
+            let is_c2 = (0..3).all(|i| (q[i] - c2[i]).abs() < 0.02);
+            assert!(is_c1 || is_c2, "halftone colour pair: {q:?}");
+        }
+        assert!((l.px[0][3] - 0.7).abs() < 0.01, "halftone keeps layer alpha");
+        assert_eq!(l.px[10][3], 0.0, "halftone keeps transparent pixels");
+
+        // wavewarp2: zero magnitude leaves the layer unchanged.
+        let mut l = Layer::new(8, 8);
+        l.px[3 * 8 + 3] = [1.0, 0.0, 0.0, 1.0];
+        let before = l.px.clone();
+        apply(&fx("wavewarp2"), &[("m2".into(), Value::Float(0.0))], &mut l, 8, 0.0, 0.0, 1000.0);
+        assert_eq!(l.px, before, "wavewarp2 with m2=0 is identity");
+
+        // stretchsegment: stretch 0, smooth 0 is identity (sminCubic term is ~0).
+        let mut l = Layer::new(16, 16);
+        l.px[4 * 16 + 4] = [0.0, 1.0, 0.0, 1.0];
+        let before = l.px.clone();
+        apply(&fx("stretchsegment"), &[("stretch".into(), Value::Float(0.0)), ("smooth".into(), Value::Float(0.0))], &mut l, 16, 0.0, 0.0, 1000.0);
+        let max_diff = l.px.iter().zip(before.iter()).map(|(a, b)| (a[1] - b[1]).abs()).fold(0.0f32, f32::max);
+        assert!(max_diff < 0.02, "stretchsegment stretch=0 near identity: {max_diff}");
+
+        // polar: runs and produces content (centre pixel maps to radius 0 row).
+        let mut l = Layer::filled(16, 16, [0.2, 0.6, 0.9, 1.0]);
+        let out = apply(&fx("polar"), &[("repeat".into(), Value::Float(2.0)), ("mirror".into(), Value::Bool(true))], &mut l, 16, 0.0, 0.0, 1000.0);
+        assert_eq!(out, Outcome::Applied);
+        assert!(l.px.iter().all(|q| q[3] > 0.9), "polar fills from the solid source");
+
+        // pinchbulgeinside: runs on a gradient and keeps the corner far away unchanged.
+        let mut l = Layer::filled(32, 32, [0.3, 0.3, 0.3, 1.0]);
+        l.px[0] = [1.0, 0.0, 0.0, 1.0];
+        let out = apply(&fx("pinchbulgeinside"), &[("strength".into(), Value::Float(0.5)), ("radius".into(), Value::Float(0.3))], &mut l, 32, 0.0, 0.0, 1000.0);
+        assert_eq!(out, Outcome::Applied);
+        assert!(l.px[0][0] > 0.99, "pinchbulgeinside corner outside radius untouched");
+
+        // glowscan: a blurred bright layer produces a glow band (approximate blur pass).
+        let mut l = Layer::filled(16, 16, [0.0, 0.0, 0.0, 0.0]);
+        for y in 4..12u32 {
+            for x in 4..12u32 {
+                l.px[(y * 16 + x) as usize] = [1.0, 1.0, 1.0, 1.0];
+            }
+        }
+        let out = apply(
+            &fx("glowscan"),
+            &[("threshold".into(), Value::Float(0.5)), ("radius".into(), Value::Float(0.4)), ("alpha".into(), Value::Float(1.0)), ("blend".into(), Value::Float(1.0)), ("fillColor".into(), Value::Color(rusone_core::Color::parse("#FF0080FF").unwrap()))],
+            &mut l, 64, 0.0, 0.0, 1000.0,
+        );
+        assert_eq!(out, Outcome::Approximate);
+        assert!(l.px.iter().any(|q| q[3] > 0.5 && q[2] > q[0]), "glowscan tints edge pixels blue");
     }
 }

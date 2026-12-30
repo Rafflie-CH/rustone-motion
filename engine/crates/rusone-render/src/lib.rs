@@ -941,6 +941,55 @@ pub fn render_png(scene: &Scene, time_ms: f32, out_w: u32, out_h: u32) -> Result
     Ok((png, frame.report))
 }
 
+/// Render one frame with decoded media assets (keyed by media URI) and encode it as PNG.
+pub fn render_png_with_assets(
+    scene: &Scene,
+    time_ms: f32,
+    out_w: u32,
+    out_h: u32,
+    assets: &HashMap<String, Layer>,
+) -> Result<(Vec<u8>, RenderReport), String> {
+    let frame = render_frame_with_assets(scene, time_ms, out_w, out_h, assets);
+    let png = frame.to_png()?;
+    Ok((png, frame.report))
+}
+
+/// Render only one element (by id) of the scene as PNG — used for timeline thumbnails.
+/// Children parented to the element are kept; all other elements and the background are
+/// dropped (transparent background) so the thumbnail shows just that layer.
+pub fn render_layer_png(
+    scene: &Scene,
+    layer_id: i64,
+    time_ms: f32,
+    out_w: u32,
+    out_h: u32,
+) -> Result<(Vec<u8>, RenderReport), String> {
+    if scene.element(layer_id).is_none() {
+        return Err(format!("no element with id {layer_id}"));
+    }
+    let mut keep: Vec<i64> = vec![layer_id];
+    loop {
+        let mut added = false;
+        for el in &scene.elements {
+            if let Some(p) = el.parent {
+                if keep.contains(&p) && !keep.contains(&el.id) {
+                    keep.push(el.id);
+                    added = true;
+                }
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+    let mut solo = scene.clone();
+    solo.elements.retain(|e| keep.contains(&e.id));
+    solo.bgcolor = rusone_core::Color::rgba(0.0, 0.0, 0.0, 0.0);
+    let frame = render_frame(&solo, time_ms, out_w, out_h);
+    let png = frame.to_png()?;
+    Ok((png, frame.report))
+}
+
 /// Render every frame of the scene at `fps` (export pipeline core).
 pub fn render_all_frames(scene: &Scene, fps: f32, out_w: u32, out_h: u32) -> Vec<(f32, Frame)> {
     rusone_core::eval::frame_times(scene, fps)
@@ -958,6 +1007,27 @@ pub fn render_gif(scene: &Scene, fps: f32, out_w: u32, out_h: u32) -> Result<(Ve
     let report = frames[0].1.report.clone();
     let only: Vec<Frame> = frames.into_iter().map(|(_, f)| f).collect();
     let bytes = gif::encode_gif(&only, fps)?;
+    Ok((bytes, report))
+}
+
+/// Render every frame at `fps` with media assets and encode the result as an animated GIF89a.
+pub fn render_gif_with_assets(
+    scene: &Scene,
+    fps: f32,
+    out_w: u32,
+    out_h: u32,
+    assets: &HashMap<String, Layer>,
+) -> Result<(Vec<u8>, RenderReport), String> {
+    let times = rusone_core::eval::frame_times(scene, fps);
+    if times.is_empty() {
+        return Err("gif export: the scene produces no frames".to_string());
+    }
+    let frames: Vec<Frame> = times
+        .into_iter()
+        .map(|t| render_frame_with_assets(scene, t, out_w, out_h, assets))
+        .collect();
+    let report = frames[0].report.clone();
+    let bytes = gif::encode_gif(&frames, fps)?;
     Ok((bytes, report))
 }
 
@@ -1433,5 +1503,75 @@ mod tests {
         let f = render_frame(&s, 0.0, 100, 100);
         let sh = pixel(&f, 50, 73);
         assert!(sh[0] < 250 && sh[0] > 0, "shadow darkens the area below the rect: {sh:?}");
+    }
+
+    #[test]
+    fn render_png_with_assets_draws_imported_media() {
+        let mut s = Scene::new_project("t", 100, 100, 1000.0);
+        s.bgcolor = Color::rgba(0.0, 0.0, 0.0, 1.0);
+        let mut el = Element::shape(1, "Img", ".rect", 0.0, 1000.0);
+        el.transform.location.value = Value::Vec3([50.0, 50.0, 0.0]);
+        el.transform.scale.value = Value::Vec2([0.4, 0.4]);
+        el.fill_type = Some("media".into());
+        el.fill_media = Some("media/green.png".into());
+        el.fill_color = None;
+        s.add_element(el);
+        let mut img = Layer::new(1, 1);
+        img.px[0] = [0.0, 1.0, 0.0, 1.0];
+        let mut assets = HashMap::new();
+        assets.insert("media/green.png".to_string(), img);
+        let (png, report) = render_png_with_assets(&s, 0.0, 100, 100, &assets).unwrap();
+        assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        let dec = png::Decoder::new(std::io::Cursor::new(&png));
+        let mut reader = dec.read_info().unwrap();
+        let mut buf = vec![0u8; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        let px = &buf[..info.buffer_size()];
+        let at = |x: usize, y: usize| -> [u8; 4] {
+            let i = (y * 100 + x) * 4;
+            [px[i], px[i + 1], px[i + 2], px[i + 3]]
+        };
+        assert_eq!(at(50, 50), [0, 255, 0, 255], "imported green image at centre");
+        assert_eq!(at(5, 5), [0, 0, 0, 255], "background outside the image");
+    }
+
+    #[test]
+    fn render_layer_png_renders_only_the_requested_layer() {
+        let mut s = red_rect_scene();
+        // second layer: green rect overlapping at the centre
+        let mut g = Element::shape(2, "Green", ".rect", 0.0, 1000.0);
+        g.transform.location.value = Value::Vec3([50.0, 50.0, 0.0]);
+        g.transform.scale.value = Value::Vec2([0.2, 0.2]);
+        g.fill_color = Some(Track::fixed(Value::Color(Color::parse("#FF00FF00").unwrap())));
+        s.add_element(g);
+        // Full frame: green is above red at the centre.
+        let f = render_frame(&s, 0.0, 100, 100);
+        assert_eq!(pixel(&f, 50, 50), [0, 255, 0, 255]);
+        // Layer 1 only: red rect on a transparent background.
+        let (png1, r1) = render_layer_png(&s, 1, 0.0, 100, 100).unwrap();
+        assert_eq!(r1.rendered_elements, 1, "only one element rendered");
+        let dec = png::Decoder::new(std::io::Cursor::new(&png1));
+        let mut reader = dec.read_info().unwrap();
+        let mut buf = vec![0u8; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        let px = &buf[..info.buffer_size()];
+        let at = |x: usize, y: usize| -> [u8; 4] {
+            let i = (y * 100 + x) * 4;
+            [px[i], px[i + 1], px[i + 2], px[i + 3]]
+        };
+        assert_eq!(at(50, 50), [255, 0, 0, 255], "layer 1 is red, not covered by layer 2");
+        assert_eq!(at(5, 5)[3], 0, "background is transparent for layer thumbnails");
+        // Layer 2 only: green.
+        let (png2, _) = render_layer_png(&s, 2, 0.0, 100, 100).unwrap();
+        let dec = png::Decoder::new(std::io::Cursor::new(&png2));
+        let mut reader = dec.read_info().unwrap();
+        let mut buf = vec![0u8; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        let px = &buf[..info.buffer_size()];
+        let i = (50 * 100 + 50) * 4;
+        assert_eq!([px[i], px[i + 1], px[i + 2], px[i + 3]], [0, 255, 0, 255]);
+        // Unknown layer id is an explicit error.
+        assert!(render_layer_png(&s, 99, 0.0, 100, 100).is_err());
     }
 }

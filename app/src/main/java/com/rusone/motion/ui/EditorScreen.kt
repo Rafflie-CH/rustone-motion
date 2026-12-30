@@ -1,6 +1,8 @@
 package com.rusone.motion.ui
 
 import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.graphics.Paint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -65,6 +67,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
@@ -78,6 +81,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rusone.motion.EditorUiState
@@ -216,6 +221,26 @@ fun EditorScreen(vm: EditorViewModel, state: EditorUiState, onBack: () -> Unit) 
                 }
             }
 
+            // ---- select bar: 42dp, Y1 #ff00ffa8, shown in multi-select mode.
+            if (state.multiSelect) {
+                Row(
+                    Modifier.fillMaxWidth().height(ACTION_H).background(Y1).padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "${state.selectedIds.size} selected",
+                        color = Color(0xFF0C0D13),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(start = 8.dp).weight(1f),
+                    )
+                    SelectBarButton(stringResource(R.string.group)) { vm.groupSelected() }
+                    SelectBarButton(stringResource(R.string.duplicate)) { vm.duplicateMultiSelected() }
+                    SelectBarButton(stringResource(R.string.delete)) { vm.deleteMultiSelected() }
+                    SelectBarButton(stringResource(R.string.cancel)) { vm.clearMultiSelect() }
+                }
+            }
+
             // ---- preview (SurfaceView area in the reference, bg A11).
             PreviewArea(state, Modifier.weight(1f).fillMaxWidth())
 
@@ -316,12 +341,7 @@ fun EditorScreen(vm: EditorViewModel, state: EditorUiState, onBack: () -> Unit) 
         }
 
         if (showAdd) {
-            AddPopup(
-                onDismiss = { showAdd = false },
-                onShape = { tpl -> vm.addShape(tpl); showAdd = false },
-                onText = { vm.addText("Text"); showAdd = false },
-                onNull = { vm.addNull(); showAdd = false },
-            )
+            AddPopup(vm = vm, onDismiss = { showAdd = false })
         }
         if (showExport) {
             ExportDialog(vm, state, onDismiss = { showExport = false })
@@ -362,6 +382,16 @@ private fun ActionBarButton(label: String, enabled: Boolean, modifier: Modifier 
 private fun PlayBarButton(glyph: String, enabled: Boolean, onClick: () -> Unit) {
     Box(Modifier.width(40.dp).fillMaxHeight().clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
         Text(glyph, color = if (enabled) W1 else Color(0xFF5A6178), fontSize = 17.sp)
+    }
+}
+
+@Composable
+private fun SelectBarButton(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.fillMaxHeight().clickable(onClick = onClick).padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = Color(0xFF0C0D13), fontSize = 11.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -423,7 +453,12 @@ private fun Timeline(vm: EditorViewModel, state: EditorUiState, modifier: Modifi
     val pxPerMs = pxPerSec / 1000f
     val gripPx = with(density) { TRIM_GRIP.toPx() }
     val hScroll = rememberScrollState()
+    val rowScroll = rememberScrollState()
     val scope = rememberCoroutineScope()
+    val thumbs = state.layerThumbs
+    val thumbBitmaps = remember(thumbs) {
+        thumbs.mapValues { (_, b) -> runCatching { BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() }.getOrNull() }
+    }
     val labelPaint = remember(density) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.argb(150, 255, 255, 255)
@@ -443,7 +478,7 @@ private fun Timeline(vm: EditorViewModel, state: EditorUiState, modifier: Modifi
             Box(Modifier.fillMaxWidth().height(TOP_SPACE), contentAlignment = Alignment.CenterStart) {
                 Text(formatTime(timeMs), color = D2, fontSize = 10.sp, modifier = Modifier.padding(start = 6.dp))
             }
-            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
+            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rowScroll)) {
                 layers.forEachIndexed { i, layer ->
                     val show = !layer.hidden
                     Row(
@@ -486,7 +521,7 @@ private fun Timeline(vm: EditorViewModel, state: EditorUiState, modifier: Modifi
                                 if (off.y < topPx) {
                                     vm.setTime((off.x / pxPerMs).coerceIn(0f, total))
                                 } else {
-                                    val idx = ((off.y - topPx) / rowPx).toInt()
+                                    val idx = ((off.y - topPx + rowScroll.value) / rowPx).toInt()
                                     layers.getOrNull(idx)?.let { vm.select(it.id) }
                                 }
                             }
@@ -505,7 +540,7 @@ private fun Timeline(vm: EditorViewModel, state: EditorUiState, modifier: Modifi
                                     if (off.y < topPx) {
                                         mode = 1
                                     } else {
-                                        val idx = ((off.y - topPx) / rowPx).toInt()
+                                        val idx = ((off.y - topPx + rowScroll.value) / rowPx).toInt()
                                         val layer = layers.getOrNull(idx)
                                         if (layer != null) {
                                             val span = (layer.endTime - layer.startTime).coerceAtLeast(1f)
@@ -555,7 +590,10 @@ private fun Timeline(vm: EditorViewModel, state: EditorUiState, modifier: Modifi
                                         }
                                         3 -> if (t > 1f && t < endT - 10f) vm.setLayerTiming(dragLayerId, t, endT)
                                         4 -> if (t < total && t > startT + 10f) vm.setLayerTiming(dragLayerId, startT, t)
-                                        5 -> scope.launch { hScroll.scrollBy(-dragAmount.x) }
+                                        5 -> scope.launch {
+                                            if (abs(dragAmount.y) > abs(dragAmount.x)) rowScroll.scrollBy(-dragAmount.y)
+                                            else hScroll.scrollBy(-dragAmount.x)
+                                        }
                                         else -> {}
                                     }
                                     change.consume()
@@ -590,9 +628,12 @@ private fun Timeline(vm: EditorViewModel, state: EditorUiState, modifier: Modifi
                         }
                         s++
                     }
-                    // Rows
+                    // Rows (scrolled vertically together with the header column, clipped
+                    // to the area below the ruler so they never paint over the ticks).
+                    val rowOffset = rowScroll.value.toFloat()
+                    clipRect(left = 0f, top = topPx, right = w, bottom = h) {
                     layers.forEachIndexed { i, layer ->
-                        val y = topPx + i * rowPx + 2.dp.toPx()
+                        val y = topPx + i * rowPx + 2.dp.toPx() - rowOffset
                         val barH = rowPx - 4.dp.toPx()
                         val x0 = layer.startTime * pxPerMs
                         val x1 = layer.endTime * pxPerMs
@@ -617,6 +658,29 @@ private fun Timeline(vm: EditorViewModel, state: EditorUiState, modifier: Modifi
                             drawRect(W1.copy(alpha = 0.28f), Offset(x0, y), Size(gripPx.coerceAtMost(barW / 2f), barH))
                             drawRect(W1.copy(alpha = 0.28f), Offset(x1 - gripPx.coerceAtMost(barW / 2f), y), Size(gripPx.coerceAtMost(barW / 2f), barH))
                         }
+                        // Thumbnail strip: the layer rendered alone at its mid time, tiled across the bar.
+                        val bmp = thumbBitmaps[layer.id]
+                        if (bmp != null && barW > 8.dp.toPx() && barH > 6.dp.toPx()) {
+                            val pad = 1.dp.toPx()
+                            val th = (barH - 2 * pad).coerceAtLeast(1f)
+                            val tw = th * bmp.width / bmp.height.coerceAtLeast(1).toFloat()
+                            clipRect(left = x0 + pad, top = y + pad, right = x1 - pad, bottom = y + barH - pad) {
+                                var tx = x0 + pad
+                                val limit = x1 - pad
+                                var guard = 0
+                                while (tx < limit && guard < 400) {
+                                    drawImage(
+                                        image = bmp,
+                                        srcOffset = IntOffset.Zero,
+                                        srcSize = IntSize(bmp.width, bmp.height),
+                                        dstOffset = IntOffset(tx.toInt(), (y + pad).toInt()),
+                                        dstSize = IntSize(tw.toInt().coerceAtLeast(1), th.toInt().coerceAtLeast(1)),
+                                    )
+                                    tx += tw + pad
+                                    guard++
+                                }
+                            }
+                        }
                         if (barW > 36.dp.toPx()) {
                             drawContext.canvas.nativeCanvas.drawText(layer.label, x0 + 6.dp.toPx(), y + barH * 0.72f, barLabelPaint)
                         }
@@ -633,7 +697,8 @@ private fun Timeline(vm: EditorViewModel, state: EditorUiState, modifier: Modifi
                                 drawRect(KEYFRAME, Offset(cx - r, cy - r), Size(r * 2f, r * 2f))
                             }
                         }
-                        if (y > h) return@forEachIndexed
+                        if (y > h || y + rowPx < topPx) return@forEachIndexed
+                    }
                     }
                     // Playhead (1.5dp wide)
                     val px = timeMs * pxPerMs
@@ -646,16 +711,24 @@ private fun Timeline(vm: EditorViewModel, state: EditorUiState, modifier: Modifi
 }
 
 // ---------------------------------------------------------------------------------------
-// Add popup: 251dp tall, 48dp shape cells, tabs Shape / Text / Null.
+// Add popup: 251dp tall, 48dp shape cells, tabs Shape / Media / Audio / Object / Templates.
 // ---------------------------------------------------------------------------------------
 @Composable
-private fun AddPopup(
-    onDismiss: () -> Unit,
-    onShape: (String) -> Unit,
-    onText: () -> Unit,
-    onNull: () -> Unit,
-) {
+private fun AddPopup(vm: EditorViewModel, onDismiss: () -> Unit) {
     var tab by remember { mutableStateOf(0) }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            vm.importMedia(uri, "image")
+            onDismiss()
+        }
+    }
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            vm.importMedia(uri, "audio")
+            onDismiss()
+        }
+    }
+    val tabs = listOf(stringResource(R.string.shape), "Media", "Audio", "Object", "Templates")
     Box(Modifier.fillMaxSize().background(Color(0x99000000)).clickable { onDismiss() }) {
         Column(
             Modifier
@@ -668,8 +741,11 @@ private fun AddPopup(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.gs_add_title), color = W1, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                listOf(stringResource(R.string.shape), stringResource(R.string.text), stringResource(R.string.string_null)).forEachIndexed { i, label ->
-                    Column(Modifier.clickable { tab = i }.padding(horizontal = 10.dp, vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                tabs.forEachIndexed { i, label ->
+                    Column(
+                        Modifier.clickable { tab = i }.padding(horizontal = 8.dp, vertical = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
                         Text(label, color = if (tab == i) E1 else D2, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -684,7 +760,7 @@ private fun AddPopup(
                 ) {
                     items(SHAPE_TEMPLATES) { (tpl, nameRes) ->
                         Column(
-                            Modifier.padding(4.dp).clickable { onShape(tpl) },
+                            Modifier.padding(4.dp).clickable { vm.addShape(tpl); onDismiss() },
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Box(Modifier.size(SHAPE_CELL).background(A3, RoundedCornerShape(4.dp)), contentAlignment = Alignment.Center) {
@@ -695,16 +771,64 @@ private fun AddPopup(
                     }
                 }
                 1 -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Button(onClick = onText, colors = ButtonDefaults.buttonColors(containerColor = E1, contentColor = Color(0xFF0C0D13))) {
-                        Text(stringResource(R.string.text))
-                    }
-                    Text("Adds a text layer at the canvas centre; edit its content in the Text tab.", color = I2, fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp))
+                    Button(
+                        onClick = { imagePicker.launch("image/*") },
+                        colors = ButtonDefaults.buttonColors(containerColor = E1, contentColor = Color(0xFF0C0D13)),
+                    ) { Text("Import Image") }
+                    Text(
+                        "Picks an image (PNG, JPEG, GIF, WebP). The file is copied into the project media folder and added as an image layer that renders through the Rust engine. Change the fill later in the Color tab.",
+                        color = I2, fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp, start = 16.dp, end = 16.dp),
+                    )
                 }
-                else -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Button(onClick = onNull, colors = ButtonDefaults.buttonColors(containerColor = E1, contentColor = Color(0xFF0C0D13))) {
-                        Text(stringResource(R.string.string_null))
+                2 -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    Button(
+                        onClick = { audioPicker.launch("audio/*") },
+                        colors = ButtonDefaults.buttonColors(containerColor = E1, contentColor = Color(0xFF0C0D13)),
+                    ) { Text("Import Audio") }
+                    Text(
+                        "Picks an audio file, copies it into the project media folder and adds an audio layer (src, gain track, timeline row, project package export). Audio playback is not implemented yet.",
+                        color = I2, fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp, start = 16.dp, end = 16.dp),
+                    )
+                }
+                3 -> Row(
+                    Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Button(
+                            onClick = { vm.addText("Text"); onDismiss() },
+                            colors = ButtonDefaults.buttonColors(containerColor = E1, contentColor = Color(0xFF0C0D13)),
+                        ) { Text(stringResource(R.string.text)) }
+                        Text("Adds a text layer at the canvas centre.", color = I2, fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
                     }
-                    Text("Adds a null object layer (useful as a parent for other layers).", color = I2, fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp))
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Button(
+                            onClick = { vm.addNull(); onDismiss() },
+                            colors = ButtonDefaults.buttonColors(containerColor = E1, contentColor = Color(0xFF0C0D13)),
+                        ) { Text(stringResource(R.string.string_null)) }
+                        Text("Adds a null object layer (parent for other layers).", color = I2, fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
+                    }
+                }
+                else -> Row(
+                    Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf(
+                        Triple("title", "Title Card", "Centred title that fades and scales in."),
+                        Triple("lower_third", "Lower Third", "Sliding bar with a caption, grouped."),
+                        Triple("color_pop", "Color Pop", "Circle that pops and pulses."),
+                    ).forEach { (id, name, desc) ->
+                        Column(Modifier.width(104.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Button(
+                                onClick = { vm.applyTemplate(id); onDismiss() },
+                                colors = ButtonDefaults.buttonColors(containerColor = E1, contentColor = Color(0xFF0C0D13)),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) { Text(name, fontSize = 11.sp) }
+                            Text(desc, color = I2, fontSize = 9.sp, modifier = Modifier.padding(top = 4.dp))
+                        }
+                    }
                 }
             }
         }
@@ -748,6 +872,9 @@ private fun ExportDialog(vm: EditorViewModel, state: EditorUiState, onDismiss: (
                 ExportRow(stringResource(R.string.export_xml_embed)) {
                     vm.exportXml(exportDir(vm))
                 }
+                ExportRow(stringResource(R.string.export_project_package)) {
+                    vm.exportProjectPackage(exportDir(vm))
+                }
                 ExportRow(stringResource(R.string.export_current_frame_png)) {
                     vm.exportPng(exportDir(vm))
                 }
@@ -781,7 +908,7 @@ private fun ElementsTab(vm: EditorViewModel, state: EditorUiState) {
     val layers = state.summary?.layers?.reversed() ?: emptyList()
     if (layers.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Tap + to add a shape, text or null object.", color = I2, fontSize = 12.sp)
+            Text("Tap + to add a shape, text, image, audio, null object or template. Long-press a layer to multi-select.", color = I2, fontSize = 12.sp)
         }
         return
     }
@@ -789,14 +916,23 @@ private fun ElementsTab(vm: EditorViewModel, state: EditorUiState) {
     LazyColumn(Modifier.fillMaxSize()) {
         items(layers, key = { it.id }) { layer ->
             val sel = layer.id == selected
+            val checked = state.multiSelect && state.selectedIds.contains(layer.id)
             Row(
                 Modifier.fillMaxWidth().height(30.dp)
-                    .background(if (sel) A3 else Color.Transparent)
-                    .clickable { vm.select(layer.id) }
+                    .background(if (checked) Color(0x3300FFA8) else if (sel) A3 else Color.Transparent)
+                    .pointerInput(layer.id, state.multiSelect) {
+                        detectTapGestures(
+                            onTap = { if (state.multiSelect) vm.toggleMultiSelect(layer.id) else vm.select(layer.id) },
+                            onLongPress = { if (state.multiSelect) vm.toggleMultiSelect(layer.id) else vm.enterMultiSelect(layer.id) },
+                        )
+                    }
                     .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                if (state.multiSelect) {
+                    Text(if (checked) "☑" else "☐", color = if (checked) Y1 else D2, fontSize = 13.sp)
+                }
                 Box(
                     Modifier.size(24.dp).clickable { vm.toggleLayerHidden(layer.id, !layer.hidden) },
                     contentAlignment = Alignment.Center,
@@ -1073,20 +1209,33 @@ private fun BlendTab(vm: EditorViewModel, state: EditorUiState) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Select a layer to choose a blend mode.", color = I2, fontSize = 12.sp) }
         return
     }
-    LazyVerticalGrid(columns = GridCells.Fixed(4), modifier = Modifier.fillMaxSize().padding(top = 2.dp)) {
+    // Reference blend_mode.xml cell = 60x80dp with icon + 11sp name.
+    LazyVerticalGrid(columns = GridCells.Adaptive(minSize = 60.dp), modifier = Modifier.fillMaxSize().padding(top = 2.dp)) {
         items(BLEND_MODES) { (mode, nameRes) ->
             val selected = layer.blending == mode
             Column(
-                Modifier.height(70.dp).padding(2.dp)
+                Modifier.width(60.dp).height(80.dp).padding(2.dp)
                     .background(if (selected) A3 else Color.Transparent, RoundedCornerShape(3.dp))
                     .clickable { vm.setBlending(mode) },
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Box(Modifier.size(34.dp).background(if (selected) E1 else A4, RoundedCornerShape(4.dp)), contentAlignment = Alignment.Center) {
-                    Text(mode.take(2).uppercase(), color = if (selected) Color(0xFF0C0D13) else D2, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Canvas(Modifier.size(32.dp)) {
+                    val r = CornerRadius(4.dp.toPx())
+                    drawRoundRect(
+                        color = Color(0xFF3D7BD9),
+                        topLeft = Offset(0f, size.height * 0.35f),
+                        size = Size(size.width, size.height * 0.65f),
+                        cornerRadius = r,
+                    )
+                    drawRoundRect(
+                        color = if (selected) E1 else Color(0xFFE56B4A),
+                        topLeft = Offset(0f, 0f),
+                        size = Size(size.width, size.height * 0.65f),
+                        cornerRadius = r,
+                    )
                 }
-                Text(stringResource(nameRes), color = if (selected) E1 else D2, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
+                Text(stringResource(nameRes), color = if (selected) E1 else D2, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
             }
         }
     }

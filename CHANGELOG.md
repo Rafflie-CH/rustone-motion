@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased — 2026-12-30 (session 10, 24 more effects → 132/315, media/audio/group/templates, UI parity batch, v0.6.0)
+
+### Added
+
+- 24 effects ported from `reference/am-docs/decompiled_apk/assets/effects/*.xml`:
+  stripes, checker, checker2, grid, grid2, tunnel, zoomblur3, spinblur2,
+  stretchsegment, tileshift, tileshift2, checkerdissolve, checkerdissolve2,
+  halftonelines, pixelate2, noise2, swirl2, swirl3, swirl4, wavewarp2, polar,
+  vortexblur, pinchbulgeinside (exact) + glowscan (approximate) → **132 of 315**
+  (103 exact + 28 approximate + `lift`).
+- Rust edit ops: `addImage`, `setFillMedia`, `addAudio`, `group`, `duplicate`,
+  `applyTemplate` (title, lower_third, color_pop).
+- `rusone-render`: `render_png_with_assets`, `render_gif_with_assets`,
+  `render_layer_png`; JNI `nativeRenderPngWithAssets`, `nativeRenderFrameWithAssets`,
+  `nativeRenderGifWithAssets`, `nativeRenderLayerPng`.
+- App: image/audio import from the Android picker (copied to `filesDir/media/`,
+  decoded to RGBA8 and rendered through the engine), Add popup tabs Shape / Media /
+  Audio / Object / Templates, long-press multi-select with 42dp `#ff00ffa8` select
+  bar (Group / Duplicate / Delete / Cancel), timeline thumbnail strip + vertical
+  scroll, blend cells 60x80dp with icon, Export Project Package (zip `project.xml`
+  + `media/`).
+- Version 0.6.0 (versionCode 7).
+
+### Verified
+
+- `cargo test --workspace --manifest-path engine/Cargo.toml`: 60 core + 47 render =
+  107 passed, 0 failed.
+- `gradle :app:compileDebugKotlin`: exit 0.
+- Local release build: `app-release.apk` 14,092,023 B, SHA-256
+  `7f0047b51c7109f89f180b320eb0e8c3a2e04ae8bc31245d4cb7f10dc20bb5c0`, apksigner
+  Verifies, 3 ABIs 16 KB aligned, versionCode 7 / versionName 0.6.0.
+
+### Not done
+
+- Audio playback/mixdown (row 52 SEBAGIAN: import only), video import (51), wgpu (46).
+- No on-device run; UI changes are compiled only, not visually verified.
+- 183 of 315 effects remain.
+
 ## Unreleased — 2026-12-30 (session 9, 24 blend effects, logo icon, v0.5.0)
 
 ### Added

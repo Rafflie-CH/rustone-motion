@@ -9,7 +9,7 @@ use crate::blend::BlendMode;
 use crate::catalog;
 use crate::color::Color;
 use crate::easing::Easing;
-use crate::keyframe::Track;
+use crate::keyframe::{Keyframe, Track};
 use crate::model::*;
 use crate::transform::Transform;
 use crate::value::{PropType, Value};
@@ -152,6 +152,156 @@ pub fn apply_op(scene: &mut Scene, op: &Json) -> Result<String, String> {
             let id = scene.next_id();
             let el = Element::null_object(id, &label, 0.0, scene.total_time);
             Ok(scene.add_element(el).to_string())
+        }
+        "addImage" => {
+            let src = jstr(op, "src").ok_or_else(|| "missing src".to_string())?;
+            let label = match jstr(op, "label") {
+                Some(l) => l,
+                None => scene.numbered_label("Image"),
+            };
+            let id = scene.next_id();
+            let mut el = Element::shape(id, &label, ".rect", 0.0, scene.total_time);
+            el.fill_type = Some("media".into());
+            el.fill_media = Some(src);
+            el.fill_color = None;
+            el.transform.location.value = Value::Vec3([scene.width as f32 / 2.0, scene.height as f32 / 2.0, 0.0]);
+            Ok(scene.add_element(el).to_string())
+        }
+        "setFillMedia" => {
+            let id = jid(op)?;
+            let src = jstr(op, "src").ok_or_else(|| "missing src".to_string())?;
+            let el = scene.element_mut(id).ok_or_else(|| format!("no element with id {id}"))?;
+            el.fill_type = Some("media".into());
+            el.fill_media = Some(src);
+            Ok("ok".into())
+        }
+        "addAudio" => {
+            let src = jstr(op, "src").ok_or_else(|| "missing src".to_string())?;
+            let label = match jstr(op, "label") {
+                Some(l) => l,
+                None => scene.numbered_label("Audio"),
+            };
+            let id = scene.next_id();
+            let mut el = Element::new(id, &label, ElementKind::Audio, 0.0, scene.total_time);
+            el.has_transform = false;
+            el.set_attr("src", src);
+            Ok(scene.add_element(el).to_string())
+        }
+        "group" => {
+            let ids: Vec<i64> = op
+                .get("ids")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_i64()).collect())
+                .unwrap_or_default();
+            if ids.is_empty() {
+                return Err("group needs at least one id".to_string());
+            }
+            for id in &ids {
+                if scene.element(*id).is_none() {
+                    return Err(format!("no element with id {id}"));
+                }
+            }
+            let label = scene.numbered_label("Group");
+            let gid = scene.next_id();
+            // Group origin at canvas (0,0) so the children keep their world transforms.
+            let mut group = Element::null_object(gid, &label, 0.0, scene.total_time);
+            group.transform.location.value = Value::Vec3([0.0, 0.0, 0.0]);
+            let gid = scene.add_element(group);
+            for id in ids {
+                if let Some(el) = scene.element_mut(id) {
+                    el.parent = Some(gid);
+                }
+            }
+            Ok(gid.to_string())
+        }
+        "duplicate" => {
+            let id = jid(op)?;
+            let src_el = scene.element(id).ok_or_else(|| format!("no element with id {id}"))?.clone();
+            let base = src_el
+                .label
+                .clone()
+                .unwrap_or_else(|| "Layer".into())
+                .trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ')
+                .trim()
+                .to_string();
+            let base = if base.is_empty() { "Layer".to_string() } else { base };
+            let label = scene.numbered_label(&base);
+            let mut el = src_el.clone();
+            el.id = scene.next_id();
+            el.label = Some(label);
+            let new_id = scene.add_element(el);
+            Ok(new_id.to_string())
+        }
+        "applyTemplate" => {
+            let name = jstr(op, "name").ok_or_else(|| "missing name".to_string())?;
+            let dur = scene.total_time;
+            let (w, h) = (scene.width as f32, scene.height as f32);
+            let ease = Easing::parse("cubicBezier 0.42 0.0 0.58 1.0").unwrap_or(Easing::Linear);
+            match name.as_str() {
+                "title" => {
+                    let label = scene.numbered_label("Title");
+                    let id = scene.next_id();
+                    let mut t = Element::text(id, &label, "Title", 0.0, dur);
+                    t.transform.location.value = Value::Vec3([w / 2.0, h / 2.0, 0.0]);
+                    if let ElementKind::Text(td) = &mut t.kind {
+                        td.size = 16.0;
+                        td.align = "center".into();
+                    }
+                    t.transform.opacity = Track::animated(vec![
+                        Keyframe { t: 0.0, value: Value::Float(0.0), easing: ease.clone() },
+                        Keyframe { t: 0.25, value: Value::Float(1.0), easing: Easing::Linear },
+                    ]);
+                    t.transform.scale = Track::animated(vec![
+                        Keyframe { t: 0.0, value: Value::Vec2([0.6, 0.6]), easing: ease.clone() },
+                        Keyframe { t: 0.3, value: Value::Vec2([1.0, 1.0]), easing: Easing::Linear },
+                    ]);
+                    let id = scene.add_element(t);
+                    Ok(id.to_string())
+                }
+                "lower_third" => {
+                    let gid = scene.next_id();
+                    let mut group = Element::null_object(gid, &scene.numbered_label("Lower Third"), 0.0, dur);
+                    group.transform.location = Track::animated(vec![
+                        Keyframe { t: 0.0, value: Value::Vec3([-w * 0.6, 0.0, 0.0]), easing: ease.clone() },
+                        Keyframe { t: 0.2, value: Value::Vec3([0.0, 0.0, 0.0]), easing: Easing::Linear },
+                    ]);
+                    let gid = scene.add_element(group);
+                    let bar_id = scene.next_id();
+                    let mut bar = Element::shape(bar_id, &scene.numbered_label("Bar"), ".rect", 0.0, dur);
+                    bar.parent = Some(gid);
+                    bar.transform.location.value = Value::Vec3([w * 0.5, h * 0.82, 0.0]);
+                    bar.transform.scale.value = Value::Vec2([0.7, 0.12]);
+                    bar.fill_color = Some(Track::fixed(Value::Color(Color::rgba(0.0, 1.0, 0.66, 1.0))));
+                    scene.add_element(bar);
+                    let cap_id = scene.next_id();
+                    let mut cap = Element::text(cap_id, &scene.numbered_label("Caption"), "Caption", 0.0, dur);
+                    cap.parent = Some(gid);
+                    cap.transform.location.value = Value::Vec3([w * 0.5, h * 0.82, 0.0]);
+                    if let ElementKind::Text(td) = &mut cap.kind {
+                        td.size = 6.0;
+                        td.align = "center".into();
+                    }
+                    cap.fill_color = Some(Track::fixed(Value::Color(Color::rgba(0.07, 0.07, 0.1, 1.0))));
+                    scene.add_element(cap);
+                    Ok(gid.to_string())
+                }
+                "color_pop" => {
+                    let label = scene.numbered_label("Pop");
+                    let id = scene.next_id();
+                    let mut c = Element::shape(id, &label, ".circle", 0.0, dur);
+                    c.transform.location.value = Value::Vec3([w / 2.0, h / 2.0, 0.0]);
+                    c.transform.scale = Track::animated(vec![
+                        Keyframe { t: 0.0, value: Value::Vec2([0.0, 0.0]), easing: ease.clone() },
+                        Keyframe { t: 0.3, value: Value::Vec2([1.0, 1.0]), easing: Easing::Linear },
+                        Keyframe { t: 0.6, value: Value::Vec2([0.8, 0.8]), easing: Easing::Linear },
+                        Keyframe { t: 1.0, value: Value::Vec2([1.0, 1.0]), easing: Easing::Linear },
+                    ]);
+                    c.fill_color = Some(Track::fixed(Value::Color(Color::parse("#FF00FFA8").unwrap())));
+                    let id = scene.add_element(c);
+                    Ok(id.to_string())
+                }
+                other => Err(format!("unknown template '{other}'")),
+            }
         }
         "delete" => {
             let id = jid(op)?;
@@ -823,5 +973,89 @@ mod tests {
         assert!(j.contains("\"clippingMask\":true"), "{j}");
         assert!(j.contains("\"text\":\"New \\\"text\\\"\""), "{j}");
         assert!(j.contains("\"hidden\":true"), "{j}");
+    }
+
+    #[test]
+    fn media_audio_group_and_duplicate_ops() {
+        let mut s = scene();
+        let img = apply_op(&mut s, &json!({"op":"addImage","src":"media/photo.png","label":"Photo"}))
+            .unwrap()
+            .parse::<i64>()
+            .unwrap();
+        let el = s.element(img).unwrap();
+        assert_eq!(el.fill_type.as_deref(), Some("media"));
+        assert_eq!(el.fill_media.as_deref(), Some("media/photo.png"));
+        assert_eq!(el.label.as_deref(), Some("Photo"));
+        let shape = apply_op(&mut s, &json!({"op":"addShape","template":"circle"}))
+            .unwrap()
+            .parse::<i64>()
+            .unwrap();
+        apply_op(&mut s, &json!({"op":"setFillMedia","id":shape,"src":"media/a.png"})).unwrap();
+        assert_eq!(s.element(shape).unwrap().fill_media.as_deref(), Some("media/a.png"));
+        assert!(apply_op(&mut s, &json!({"op":"setFillMedia","id":9999,"src":"x"})).is_err());
+        let audio = apply_op(&mut s, &json!({"op":"addAudio","src":"media/song.m4a"}))
+            .unwrap()
+            .parse::<i64>()
+            .unwrap();
+        assert!(matches!(s.element(audio).unwrap().kind, ElementKind::Audio));
+        assert!(s.element(audio).unwrap().has_transform == false);
+        let xml = crate::xml::write_scene(&s);
+        let back = crate::xml::parse_scene(&xml).unwrap();
+        assert_eq!(back.element(audio).unwrap().attr("src"), Some("media/song.m4a"));
+        assert_eq!(back.element(img).unwrap().fill_media.as_deref(), Some("media/photo.png"));
+        // group: creates a null group layer and parents every member.
+        let gid = apply_op(&mut s, &json!({"op":"group","ids":[img, shape]}))
+            .unwrap()
+            .parse::<i64>()
+            .unwrap();
+        assert!(matches!(s.element(gid).unwrap().kind, ElementKind::NullObj));
+        assert_eq!(s.element(img).unwrap().parent, Some(gid));
+        assert_eq!(s.element(shape).unwrap().parent, Some(gid));
+        assert_eq!(s.element(gid).unwrap().label.as_deref(), Some("Group 1"));
+        assert!(apply_op(&mut s, &json!({"op":"group","ids":[]})).is_err());
+        assert!(apply_op(&mut s, &json!({"op":"group","ids":[12345]})).is_err());
+        // duplicate: new id, numbered label, same fill/effects/parent, original untouched.
+        apply_op(&mut s, &json!({"op":"effectAdd","id":img,"effect":"com.alightcreative.effects.invert"})).unwrap();
+        let dup = apply_op(&mut s, &json!({"op":"duplicate","id":img}))
+            .unwrap()
+            .parse::<i64>()
+            .unwrap();
+        assert_ne!(dup, img);
+        let d = s.element(dup).unwrap();
+        assert_eq!(d.fill_media, s.element(img).unwrap().fill_media);
+        assert_eq!(d.parent, Some(gid));
+        assert_eq!(d.effects.len(), 1);
+        assert_ne!(d.label, s.element(img).unwrap().label);
+        assert_eq!(s.elements.len(), 5);
+        assert!(apply_op(&mut s, &json!({"op":"duplicate","id":9999})).is_err());
+        s.validate().unwrap();
+    }
+
+    #[test]
+    fn apply_template_ops_build_animated_elements() {
+        let mut s = scene();
+        let t = apply_op(&mut s, &json!({"op":"applyTemplate","name":"title"}))
+            .unwrap()
+            .parse::<i64>()
+            .unwrap();
+        let el = s.element(t).unwrap();
+        assert!(matches!(el.kind, ElementKind::Text(_)));
+        assert!(el.transform.opacity.is_animated());
+        assert_eq!(el.transform.opacity.keyframes.len(), 2);
+        assert_eq!(el.transform.scale.keyframes.len(), 2);
+        let g = apply_op(&mut s, &json!({"op":"applyTemplate","name":"lower_third"}))
+            .unwrap()
+            .parse::<i64>()
+            .unwrap();
+        assert!(matches!(s.element(g).unwrap().kind, ElementKind::NullObj));
+        assert_eq!(s.elements.iter().filter(|e| e.parent == Some(g)).count(), 2);
+        assert!(s.element(g).unwrap().transform.location.is_animated());
+        let c = apply_op(&mut s, &json!({"op":"applyTemplate","name":"color_pop"}))
+            .unwrap()
+            .parse::<i64>()
+            .unwrap();
+        assert_eq!(s.element(c).unwrap().transform.scale.keyframes.len(), 4);
+        assert!(apply_op(&mut s, &json!({"op":"applyTemplate","name":"nope"})).is_err());
+        s.validate().unwrap();
     }
 }

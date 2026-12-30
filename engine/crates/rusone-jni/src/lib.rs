@@ -5,7 +5,7 @@
 //! silent defaults. Functions are panic-safe: a Rust panic becomes a Java
 //! `IllegalStateException`.
 
-use jni::objects::{JClass, JString};
+use jni::objects::{JByteArray, JClass, JIntArray, JObjectArray, JString};
 use jni::sys::{jbyteArray, jfloat, jint, jlong, jstring};
 use jni::JNIEnv;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -222,6 +222,173 @@ pub extern "system" fn Java_com_rusone_motion_engine_RustEngine_nativeRenderGif<
             let text = read_string(env, &xml)?;
             let scene = parse(&text)?;
             rusone_render::render_gif(&scene, fps, width as u32, height as u32).map(|(gif, _)| gif)
+        })();
+        bytes_result(env, res)
+    })
+}
+
+fn read_assets(
+    env: &mut JNIEnv,
+    keys: &JObjectArray,
+    rasters: &JObjectArray,
+    asset_w: &JIntArray,
+    asset_h: &JIntArray,
+) -> Result<std::collections::HashMap<String, rusone_render::Layer>, String> {
+    let n = env.get_array_length(keys).map_err(|e| format!("keys array: {e}"))?;
+    let nr = env.get_array_length(rasters).map_err(|e| format!("rasters array: {e}"))?;
+    if n != nr {
+        return Err(format!("assets keys ({n}) and rasters ({nr}) length mismatch"));
+    }
+    let mut w_arr = vec![0i32; n as usize];
+    env.get_int_array_region(asset_w, 0, &mut w_arr)
+        .map_err(|e| format!("asset widths: {e}"))?;
+    let mut h_arr = vec![0i32; n as usize];
+    env.get_int_array_region(asset_h, 0, &mut h_arr)
+        .map_err(|e| format!("asset heights: {e}"))?;
+    let mut assets: std::collections::HashMap<String, rusone_render::Layer> =
+        std::collections::HashMap::new();
+    for i in 0..n {
+        let k_obj = env
+            .get_object_array_element(keys, i)
+            .map_err(|e| format!("asset key {i}: {e}"))?;
+        let key = read_string(env, &JString::from(k_obj))?;
+        let r_obj = env
+            .get_object_array_element(rasters, i)
+            .map_err(|e| format!("asset raster {i}: {e}"))?;
+        let jarr = JByteArray::from(r_obj);
+        let bytes = env
+            .convert_byte_array(&jarr)
+            .map_err(|e| format!("asset bytes {i}: {e}"))?;
+        let (aw, ah) = (w_arr[i as usize], h_arr[i as usize]);
+        if aw <= 0 || ah <= 0 || aw > 8192 || ah > 8192 {
+            return Err(format!("asset '{key}': invalid size {aw}x{ah}"));
+        }
+        let expected = (aw as usize) * (ah as usize) * 4;
+        if bytes.len() != expected {
+            return Err(format!("asset '{key}': expected {expected} bytes, got {}", bytes.len()));
+        }
+        let mut layer = rusone_render::Layer::new(aw as u32, ah as u32);
+        for (j, p) in layer.px.iter_mut().enumerate() {
+            *p = [
+                bytes[j * 4] as f32 / 255.0,
+                bytes[j * 4 + 1] as f32 / 255.0,
+                bytes[j * 4 + 2] as f32 / 255.0,
+                bytes[j * 4 + 3] as f32 / 255.0,
+            ];
+        }
+        assets.insert(key, layer);
+    }
+    Ok(assets)
+}
+
+/// Render one frame with decoded media rasters and return PNG bytes.
+/// `rasters[i]` is straight-alpha RGBA8 (`asset_w[i] * asset_h[i] * 4` bytes) for media uri `keys[i]`.
+#[no_mangle]
+pub extern "system" fn Java_com_rusone_motion_engine_RustEngine_nativeRenderPngWithAssets<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    xml: JString<'local>,
+    time_ms: jfloat,
+    width: jint,
+    height: jint,
+    keys: JObjectArray<'local>,
+    rasters: JObjectArray<'local>,
+    asset_w: JIntArray<'local>,
+    asset_h: JIntArray<'local>,
+) -> jbyteArray {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let res = (|| {
+            if width <= 0 || height <= 0 || width > 8192 || height > 8192 {
+                return Err(format!("invalid frame size {width}x{height}"));
+            }
+            let text = read_string(env, &xml)?;
+            let scene = parse(&text)?;
+            let assets = read_assets(env, &keys, &rasters, &asset_w, &asset_h)?;
+            rusone_render::render_png_with_assets(&scene, time_ms, width as u32, height as u32, &assets)
+                .map(|(png, _)| png)
+        })();
+        bytes_result(env, res)
+    })
+}
+
+/// Render one raw RGBA8 frame with decoded media rasters (for MP4 / sequence export).
+#[no_mangle]
+pub extern "system" fn Java_com_rusone_motion_engine_RustEngine_nativeRenderFrameWithAssets<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    xml: JString<'local>,
+    time_ms: jfloat,
+    width: jint,
+    height: jint,
+    keys: JObjectArray<'local>,
+    rasters: JObjectArray<'local>,
+    asset_w: JIntArray<'local>,
+    asset_h: JIntArray<'local>,
+) -> jbyteArray {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let res = (|| {
+            if width <= 0 || height <= 0 || width > 8192 || height > 8192 {
+                return Err(format!("invalid frame size {width}x{height}"));
+            }
+            let text = read_string(env, &xml)?;
+            let scene = parse(&text)?;
+            let assets = read_assets(env, &keys, &rasters, &asset_w, &asset_h)?;
+            let frame = rusone_render::render_frame_with_assets(&scene, time_ms, width as u32, height as u32, &assets);
+            Ok(frame.rgba)
+        })();
+        bytes_result(env, res)
+    })
+}
+
+/// Render every frame at `fps` with decoded media rasters and return animated GIF89a bytes.
+#[no_mangle]
+pub extern "system" fn Java_com_rusone_motion_engine_RustEngine_nativeRenderGifWithAssets<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    xml: JString<'local>,
+    fps: jfloat,
+    width: jint,
+    height: jint,
+    keys: JObjectArray<'local>,
+    rasters: JObjectArray<'local>,
+    asset_w: JIntArray<'local>,
+    asset_h: JIntArray<'local>,
+) -> jbyteArray {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let res = (|| {
+            if width <= 0 || height <= 0 || width > 8192 || height > 8192 {
+                return Err(format!("invalid frame size {width}x{height}"));
+            }
+            let text = read_string(env, &xml)?;
+            let scene = parse(&text)?;
+            let assets = read_assets(env, &keys, &rasters, &asset_w, &asset_h)?;
+            rusone_render::render_gif_with_assets(&scene, fps, width as u32, height as u32, &assets)
+                .map(|(gif, _)| gif)
+        })();
+        bytes_result(env, res)
+    })
+}
+
+/// Render only one layer (by id) of the scene as PNG (timeline thumbnails).
+#[no_mangle]
+pub extern "system" fn Java_com_rusone_motion_engine_RustEngine_nativeRenderLayerPng<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    xml: JString<'local>,
+    layer_id: jlong,
+    time_ms: jfloat,
+    width: jint,
+    height: jint,
+) -> jbyteArray {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let res = (|| {
+            if width <= 0 || height <= 0 || width > 2048 || height > 2048 {
+                return Err(format!("invalid thumbnail size {width}x{height}"));
+            }
+            let text = read_string(env, &xml)?;
+            let scene = parse(&text)?;
+            rusone_render::render_layer_png(&scene, layer_id, time_ms, width as u32, height as u32)
+                .map(|(png, _)| png)
         })();
         bytes_result(env, res)
     })

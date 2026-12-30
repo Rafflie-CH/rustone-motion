@@ -137,3 +137,13 @@ compared.
 | Release v0.4.0 | APK published | [run 52583225941](https://github.com/Rafflie-CH/rustone-motion/actions/runs/52583225941) success; https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.4.0 : `app-release.apk` 13,582,323 B, SHA-256 `5852be6a4a2b946c210234d9bcda55bd1e66fb4d4837f686dbbc93707dcfc45f` (= asset `apk.sha256`); `apksigner` Verifies, v2 true, 1 signer CN=RustOne, OU=Dev, O=RustOne, L=ID, ST=ID, C=ID (cert SHA-256 `018d1f8824b6dcacfd6674d89f93bfdf5e7bf7288eee0613241b24da9eda948c`); `zipalign -c -P 16` OK for all 3 `librusone_jni.so`; 3 ABIs; versionCode 5 / versionName 0.4.0 | ✅ | JALAN (release-signed; not installed on a device) |
 | UI from reference resources | compiled | `EditorScreen.kt` / `DashboardScreen.kt` / `MainActivity.kt` / `strings.xml` rewritten from decoded resources; no device run → visual parity unverified | ✅ compile only | SEBAGIAN |
 | Effects | 84/315 | 19 new reference-shader ports, test `session8_shader_port_effects_do_the_expected_pixel_math` | ✅ | SEBAGIAN |
+
+## Session 10 (2026-12-30) — 132/315 effects, media/audio/group/templates, UI parity batch, v0.6.0
+
+| Check | Expected | Actual | Verified | Status |
+|---|---|---|---|---|
+| Rust tests (local) | pass | `cargo test --workspace --manifest-path engine/Cargo.toml` → 60 core + 47 render = 107 passed, 0 failed | ✅ | JALAN |
+| Kotlin compile | compiles | `gradle :app:compileDebugKotlin --offline` exit 0 (after fixing `R.string.object`) | ✅ compile only | BELUM DITES |
+| Local release build | APK built + signed | `bash /tmp/build_release.sh` → BUILD SUCCESSFUL; `app-release.apk` 14,092,023 B, SHA-256 `7f0047b51c7109f89f180b320eb0e8c3a2e04ae8bc31245d4cb7f10dc20bb5c0`; apksigner Verifies (local keystore CN=RustOne Local Build); `zipalign -c -P 16` OK for 3 ABIs; versionCode 7 / versionName 0.6.0 | ✅ | JALAN (local build only; not installed) |
+| Effects | 132/315 | 24 new ports, test `session10_pattern_and_geometry_effects_match_reference_math` | ✅ | SEBAGIAN |
+| UI additions | compiled | select bar 42dp `#ff00ffa8`, blend cells 60x80dp, timeline thumbnails + vertical scroll, Add popup 5 tabs, project package export — not run on device | ✅ compile only | SEBAGIAN |

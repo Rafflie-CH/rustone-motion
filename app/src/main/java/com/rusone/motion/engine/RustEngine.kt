@@ -73,6 +73,19 @@ object RustEngine {
     private external fun nativeCatalogJson(): String
     private external fun nativeRenderFrame(xml: String, timeMs: Float, width: Int, height: Int): ByteArray
     private external fun nativeRenderPng(xml: String, timeMs: Float, width: Int, height: Int): ByteArray
+    private external fun nativeRenderFrameWithAssets(
+        xml: String, timeMs: Float, width: Int, height: Int,
+        keys: Array<String>, rasters: Array<ByteArray>, assetW: IntArray, assetH: IntArray,
+    ): ByteArray
+    private external fun nativeRenderPngWithAssets(
+        xml: String, timeMs: Float, width: Int, height: Int,
+        keys: Array<String>, rasters: Array<ByteArray>, assetW: IntArray, assetH: IntArray,
+    ): ByteArray
+    private external fun nativeRenderGifWithAssets(
+        xml: String, fps: Float, width: Int, height: Int,
+        keys: Array<String>, rasters: Array<ByteArray>, assetW: IntArray, assetH: IntArray,
+    ): ByteArray
+    private external fun nativeRenderLayerPng(xml: String, layerId: Long, timeMs: Float, width: Int, height: Int): ByteArray
     private external fun nativeRenderReportJson(xml: String, timeMs: Float, width: Int, height: Int): String
     private external fun nativeRenderGif(xml: String, fps: Float, width: Int, height: Int): ByteArray
     private external fun nativeTrackJson(
@@ -97,6 +110,37 @@ object RustEngine {
 
     fun renderPng(xml: String, timeMs: Float, width: Int, height: Int): ByteArray =
         nativeRenderPng(xml, timeMs, width, height)
+
+    /** Decoded media raster: straight RGBA8 bytes plus pixel size, keyed by the XML media uri. */
+    class AssetRaster(val rgba: ByteArray, val width: Int, val height: Int)
+
+    fun renderFrameWithAssets(xml: String, timeMs: Float, width: Int, height: Int, assets: Map<String, AssetRaster>): ByteArray {
+        val keys = assets.keys.toTypedArray()
+        val rasters = Array(keys.size) { assets.getValue(keys[it]).rgba }
+        val w = IntArray(keys.size) { assets.getValue(keys[it]).width }
+        val h = IntArray(keys.size) { assets.getValue(keys[it]).height }
+        return nativeRenderFrameWithAssets(xml, timeMs, width, height, keys, rasters, w, h)
+    }
+
+    fun renderPngWithAssets(xml: String, timeMs: Float, width: Int, height: Int, assets: Map<String, AssetRaster>): ByteArray {
+        val keys = assets.keys.toTypedArray()
+        val rasters = Array(keys.size) { assets.getValue(keys[it]).rgba }
+        val w = IntArray(keys.size) { assets.getValue(keys[it]).width }
+        val h = IntArray(keys.size) { assets.getValue(keys[it]).height }
+        return nativeRenderPngWithAssets(xml, timeMs, width, height, keys, rasters, w, h)
+    }
+
+    fun renderGifWithAssets(xml: String, fps: Float, width: Int, height: Int, assets: Map<String, AssetRaster>): ByteArray {
+        val keys = assets.keys.toTypedArray()
+        val rasters = Array(keys.size) { assets.getValue(keys[it]).rgba }
+        val w = IntArray(keys.size) { assets.getValue(keys[it]).width }
+        val h = IntArray(keys.size) { assets.getValue(keys[it]).height }
+        return nativeRenderGifWithAssets(xml, fps, width, height, keys, rasters, w, h)
+    }
+
+    /** PNG of a single layer (by element id) on a transparent background — timeline thumbnails. */
+    fun renderLayerPng(xml: String, layerId: Long, timeMs: Float, width: Int, height: Int): ByteArray =
+        nativeRenderLayerPng(xml, layerId, timeMs, width, height)
 
     fun renderReport(xml: String, timeMs: Float, width: Int, height: Int): String =
         nativeRenderReportJson(xml, timeMs, width, height)

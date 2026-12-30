@@ -189,10 +189,20 @@ release-signed v0.4.0 APK, but no device/emulator run or screenshot exists.
 | Select bar | 42dp, `Y1` `#ff00ffa8` | not shown (multi-select / group ops not built) | BELUM |
 | Preview | SurfaceView + 50dp view-mode column (pixel/grid/solo/camera) + zoom | preview area `A11`, pinch/pan zoom; view-mode column not built | SEBAGIAN |
 | Play bar | 46dp: undo, redo, prev frame, play, next frame, copy/paste, preview mode; 2dp level meter | play bar 46dp: undo, redo, prev frame, play/pause, next frame, Export; 2dp playback progress line | SEBAGIAN |
-| Timeline | 280dp; header 70dp; ruler top space 42dp; rows 28dp; 100dp/s; ticks frame 5dp / half-sec 12dp / sec 18dp; playhead 1.5dp; trim grips 30dp; row label 11sp | same dimensions and drawing; header column 70dp includes visibility toggle; tap row selects; drag ruler scrubs; drag keyframe marker moves keyframe; drag 30dp grip resizes; drag bar scrolls | SEBAGIAN (no thumbnail strip / audio thumbnails; no vertical scroll) |
+| Timeline | 280dp; header 70dp; ruler top space 42dp; rows 28dp; 100dp/s; ticks frame 5dp / half-sec 12dp / sec 18dp; playhead 1.5dp; trim grips 30dp; row label 11sp | same dimensions and drawing; header column 70dp includes visibility toggle; tap row selects; drag ruler scrubs; drag keyframe marker moves keyframe; drag 30dp grip resizes; drag bar scrolls (horizontal, or vertical when the drag is mostly vertical); vertical scroll shared with the header column; each bar tiles a 64px engine-rendered thumbnail of that layer at its mid time (session 10, compiled only) | SEBAGIAN (audio rows have no waveform/thumbnail) |
 | Panel | 200dp (`edit_panel_height`) hosting 25 fragments | 200dp panel with 10 tabs: Elements, Transform, Color, Effects, Blending, Graph, Speed, Timing, Text, Shape | SEBAGIAN |
-| Blend cells | 60x80dp icon + 11sp name | 29 blend modes in 4-column grid, cells 70dp high, 34dp icon tile, 9sp name | SEBAGIAN |
-| Add button / popup | button 73dp (`add_button_radius` 28dp), popup 251dp, shape cell 48dp, tabs Shape / Media / Audio / Object / Templates | floating 73dp `+` button, 251dp popup, 20 shape cells 48dp (names from reference strings), Text and Null tabs; media/audio/templates tabs not built | SEBAGIAN |
+| Blend cells | 60x80dp icon + 11sp name | 60x80dp adaptive cells (min 60dp), 32dp two-square icon, 11sp name, selected cell A3 with E1 text/icon (session 10) | SEBAGIAN |
+| Add button / popup | button 73dp (`add_button_radius` 28dp), popup 251dp, shape cell 48dp, tabs Shape / Media / Audio / Object / Templates | floating 73dp `+` button, 251dp popup, tabs Shape (20 shape cells 48dp) / Media (Import Image via GetContent) / Audio (Import Audio via GetContent) / Object (Text, Null) / Templates (Title Card, Lower Third, Color Pop) — session 10, compiled only | SEBAGIAN |
 | Dashboard | project rows 80dp, thumb 64dp (5dp radius), title 16sp bold, details 13sp, divider 0.5dp G3, empty state strings | same row layout; thumbnail is a real first-frame render from the Rust engine; create/rename/duplicate/delete; empty state uses reference strings | SEBAGIAN (no Home/Ranking/Tutorial/Templates tabs) |
-| Export | strings: Video, GIF, PNG Sequence, JPEG Sequence, XML Embedded, Project Package, Current Frame PNG; resolution, frame rate, quality; progress dialog | export dialog with reference labels, resolution readout, fps + quality fields, MP4 / GIF / PNG sequence / JPEG sequence / XML embedded / current frame PNG wired to the engine (`exportProjectPackage` not built) | SEBAGIAN (MP4 never executed) |
+| Export | strings: Video, GIF, PNG Sequence, JPEG Sequence, XML Embedded, Project Package, Current Frame PNG; resolution, frame rate, quality; progress dialog | export dialog with reference labels, resolution readout, fps + quality fields, MP4 / GIF / PNG sequence / JPEG sequence / XML embedded / current frame PNG / project package (zip `project.xml` + `media/`) wired to the engine (session 10, compiled only; MP4 never executed) | SEBAGIAN (MP4 never executed) |
 | Strings | `res/values/strings.xml` | non-brand labels copied with the same resource names into `app/src/main/res/values/strings.xml` | done (brand strings remain RustOne Motion) |
+
+### Session 10 UI notes (compiled only, not run on a device)
+
+- Select bar: 42dp tall, Y1 `#ff00ffa8`, shown when the Layers tab is in multi-select
+  mode (long-press a layer); shows "N selected" + Group / Duplicate / Delete / Cancel.
+- Add popup 5 tabs: Shape / Media / Audio / Object / Templates; image and audio tabs
+  open the Android document picker (`GetContent`, `image/*` / `audio/*`).
+- Blend cells 60x80dp; timeline thumbnails (64px PNG per layer, tiled in the bar);
+  vertical scroll of timeline rows shared with the header column.
+- Export dialog adds "Export Project Package".

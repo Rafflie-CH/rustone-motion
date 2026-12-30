@@ -1,6 +1,55 @@
 # PROGRESS
 
-Last updated: 2026-12-30 (session 9). Read this file first in every session.
+Last updated: 2026-12-30 (session 10). Read this file first in every session.
+
+
+## Session 10 (2026-12-30) — 24 more effects (132/315), media/audio/group/template ops, UI parity batch, v0.6.0
+
+- **Engine (`cargo test --workspace` → 60 core + 47 render = 107 passed, 0 failed):**
+  - 24 effects ported from `reference/am-docs/decompiled_apk/assets/effects/*.xml`:
+    stripes, checker, checker2, grid, grid2, tunnel, zoomblur3, spinblur2,
+    stretchsegment, tileshift, tileshift2, checkerdissolve, checkerdissolve2,
+    halftonelines, pixelate2, noise2, swirl2, swirl3, swirl4, wavewarp2, polar,
+    vortexblur, pinchbulgeinside (exact) + glowscan (approximate); helpers `gl_mod`,
+    `gl_fract`, `gl_mix`, `gl_rand`, `ss_or_one`; test
+    `session10_pattern_and_geometry_effects_match_reference_math`. Total **132/315**
+    (103 exact + 28 approximate + `lift`).
+  - `edit.rs`: ops `addImage` (media-filled shape), `setFillMedia`, `addAudio`
+    (ElementKind::Audio + src), `group` (Null "Group N", parent set, world transform
+    kept), `duplicate`; test `media_audio_group_and_duplicate_ops`.
+  - `edit.rs`: op `applyTemplate` (title, lower_third, color_pop) building real
+    elements + keyframes; test `apply_template_ops_build_animated_elements`.
+  - `rusone-render`: `render_png_with_assets`, `render_gif_with_assets`,
+    `render_layer_png` (single layer on transparent bg for thumbnails); tests
+    `render_png_with_assets_draws_imported_media`,
+    `render_layer_png_renders_only_the_requested_layer`.
+  - `rusone-jni`: `nativeRenderPngWithAssets`, `nativeRenderFrameWithAssets`,
+    `nativeRenderGifWithAssets`, `nativeRenderLayerPng` (helper `read_assets`).
+- **App (Kotlin compiles with `gradle :app:compileDebugKotlin`; never run on a device):**
+  - `RustEngine.kt`: wrappers for the four new JNI calls + `AssetRaster`.
+  - `EditorViewModel.kt`: `multiSelect`/`selectedIds`/`layerThumbs` state; select-bar
+    actions `enterMultiSelect`, `toggleMultiSelect`, `selectAllLayers`,
+    `clearMultiSelect`, `groupSelected`, `deleteMultiSelected`,
+    `duplicateMultiSelected`, `duplicateSelected`; `addImage`, `addAudio`,
+    `setFillMedia`, `applyTemplate`, `importMedia(uri, kind)` (copy to
+    `filesDir/media/`), `exportProjectPackage(dir)` (zip project.xml + media/);
+    `loadAssets` decodes `<fillImage>` files with BitmapFactory → RGBA8; preview,
+    PNG, GIF, MP4 and sequence export route through the asset-aware calls;
+    `renderThumbs` renders 64px layer PNGs at each layer's mid time.
+  - `EditorScreen.kt`: select bar 42dp Y1 `#ff00ffa8` (Group/Duplicate/Delete/Cancel);
+    blend cells 60x80dp with icon; timeline thumbnail strip tiled in each bar and
+    vertical scroll shared with the header column; long-press multi-select in the
+    Layers tab with check marks; Add popup tabs Shape / Media / Audio / Object /
+    Templates (GetContent pickers for image and audio; templates title / lower_third /
+    color_pop); Export Project Package row.
+- **Build:** local `bash /tmp/build_release.sh` → `app-release.apk` 14,092,023 B,
+  SHA-256 `7f0047b51c7109f89f180b320eb0e8c3a2e04ae8bc31245d4cb7f10dc20bb5c0`,
+  apksigner Verifies (local keystore CN=RustOne Local Build), `zipalign -c -P 16` OK
+  for 3 ABIs, version 0.6.0 (versionCode 7), minSdk 26 / targetSdk 36. Log
+  `/tmp/session10_build.log`.
+- **Not done:** wgpu (row 46), video import (row 51), audio playback/mixdown (row 52
+  SEBAGIAN only), 183 effects remain, no device/emulator run (rows 49, 53–62 stay
+  BELUM DITES), 66/66 and 315/315 NOT reached.
 
 ## Session 9 (2026-12-30) — 24 blend effects ported (108/315), RustOne logo icon, release-signed v0.5.0
 
