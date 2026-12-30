@@ -47,6 +47,7 @@ Last updated: 2026-12-30 (session 10). Read this file first in every session.
   apksigner Verifies (local keystore CN=RustOne Local Build), `zipalign -c -P 16` OK
   for 3 ABIs, version 0.6.0 (versionCode 7), minSdk 26 / targetSdk 36. Log
   `/tmp/session10_build.log`.
+- **Release:** pushed main `b3b91ea`; CI run 52712614964 (main) and 52712640851 (tag v0.6.0) success. Release https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.6.0 : `app-release.apk` 14,091,559 B, SHA-256 `effac1925320463cdb20744fb5ec76be06ddf8eef427922b53b616862bb2e7c4` (= `apk.sha256`), apksigner Verifies v2 true, cert CN=RustOne (SHA-256 `018d1f88…948c`), `zipalign -c -P 16` OK 3 ABIs, versionCode 7 / 0.6.0; downloaded to /tmp/rel060 and re-verified.
 - **Not done:** wgpu (row 46), video import (row 51), audio playback/mixdown (row 52
   SEBAGIAN only), 183 effects remain, no device/emulator run (rows 49, 53–62 stay
   BELUM DITES), 66/66 and 315/315 NOT reached.

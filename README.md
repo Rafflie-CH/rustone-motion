@@ -56,9 +56,11 @@ CI (`.github/workflows/android.yml`) does exactly this, verifies the APK signatu
 ## Download / repository
 
 - Repository: https://github.com/Rafflie-CH/rustone-motion (branch `main`)
-- Latest release **v0.5.0** (release-signed): https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.5.0
-  (`app-release.apk`, 13,811,199 B, SHA-256 `7333327875b32ed5908567e3d49282b620ca86bb426f442df5c786f6b2408213`,
+- Latest release **v0.6.0** (release-signed): https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.6.0
+  (`app-release.apk`, 14,091,559 B, SHA-256 `effac1925320463cdb20744fb5ec76be06ddf8eef427922b53b616862bb2e7c4`,
   `apksigner` Verifies, v2 true, cert CN=RustOne; 3 ABIs, 16 KB aligned)
+- Release v0.5.0: https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.5.0
+  (13,811,199 B, SHA-256 `7333327875b32ed5908567e3d49282b620ca86bb426f442df5c786f6b2408213`)
 - Release v0.4.0: https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.4.0
   (`app-release.apk`, 13,582,323 B, SHA-256 `5852be6a4a2b946c210234d9bcda55bd1e66fb4d4837f686dbbc93707dcfc45f`)
 - Release v0.3.1: https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.3.1
@@ -72,9 +74,9 @@ CI (`.github/workflows/android.yml`) does exactly this, verifies the APK signatu
   (`app-debug.apk`, 12,982,384 B, SHA-256 `889031526621303188e113125fd1c7a6b40183be532fe451effd0e6e66e87a62`)
 - CI: `.github/workflows/android.yml` runs Rust tests, cargo-ndk, Gradle, `apksigner`,
   SHA-256, artifact upload and Release on `v*` tags. Latest green runs:
-  https://github.com/Rafflie-CH/rustone-motion/actions/runs/52695996891 (`main`,
-  commit 05b76a6) and https://github.com/Rafflie-CH/rustone-motion/actions/runs/52696030820
-  (`v0.5.0`); 102 Rust tests, release-signed APK built and released.
+  https://github.com/Rafflie-CH/rustone-motion/actions/runs/52712614964 (`main`,
+  commit b3b91ea) and https://github.com/Rafflie-CH/rustone-motion/actions/runs/52712640851
+  (`v0.6.0`); 107 Rust tests, 132/315 effects, release-signed APK built and released.
 
 ## Status in one paragraph
 
@@ -90,7 +92,7 @@ reference `blend.*` effects read the composite below the layer) — see
 timeline, panels, effects browser, graph editor, blend grid, add popup, PNG/GIF/MP4/
 PNG+JPEG sequence/XML export, JNI bridge, project storage) was rewritten in session 8
 from the decoded reference resources (colours, dimens, strings) and is built as a
-**release-signed** APK (`v0.5.0`, RustOne logo mipmaps, keystore secrets `RUSONE_*` set on the repo) that
+**release-signed** APK (`v0.6.0`, RustOne logo mipmaps, keystore secrets `RUSONE_*` set on the repo) that
 passes `apksigner verify` (cert CN=RustOne) and `zipalign -c -P 16`. It has not been
 installed or run on a device yet (no emulator in the VM), so the UI rows and MP4 export
 stay BELUM DITES and visual parity is unverified. Still not implemented: GPU (wgpu)

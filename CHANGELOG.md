@@ -31,6 +31,10 @@
 - Local release build: `app-release.apk` 14,092,023 B, SHA-256
   `7f0047b51c7109f89f180b320eb0e8c3a2e04ae8bc31245d4cb7f10dc20bb5c0`, apksigner
   Verifies, 3 ABIs 16 KB aligned, versionCode 7 / versionName 0.6.0.
+- CI: main run 52712614964 and tag run 52712640851 (b3b91ea) success. Release
+  https://github.com/Rafflie-CH/rustone-motion/releases/tag/v0.6.0 : `app-release.apk`
+  14,091,559 B, SHA-256 `effac1925320463cdb20744fb5ec76be06ddf8eef427922b53b616862bb2e7c4`
+  (= `apk.sha256`), apksigner Verifies v2 true, cert CN=RustOne, 3 ABIs 16 KB aligned.
 
 ### Not done
 
